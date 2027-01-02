@@ -91,6 +91,8 @@ fn an_isolated_rerun_runs_one_model_alone_with_the_given_budget() {
 fn a_rerun_row_replaces_its_sweep_row() {
     let rerun = json!({ "rows": [{ "model_name": "C.Slow", "band": "high", "channel_deviation_count": 0 }] });
     let merged = merge_reruns(&fixture(), &[rerun]);
+    assert_eq!(merged["run_scope"], "exploratory");
+    assert!(merged.get("rows_digest").is_none());
     let rows = merged["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 5);
     let slow = rows
@@ -113,7 +115,7 @@ fn the_diff_reports_lost_gained_and_changed_rows() {
     let report = diff_report(&table, &reference);
     assert_eq!(
         report,
-        "strict-high 2 / 5 rows\n\
+        "exploratory strict-high 2 / 5 rows (not cohort certification)\n\
          reference strict-high 1 / 5\n\
          lost 1\n  A.High: failed/sim_timeout wall budget\n\
          gained 1: B.Deviating\n\
@@ -185,4 +187,15 @@ fn a_sweep_reruns_its_timeouts_alone_and_merges_them() {
             .count(),
         3
     );
+}
+
+#[test]
+fn missing_or_malformed_deviation_count_cannot_claim_strict_high() {
+    assert!(!strict_high(&json!({"band": "high"})));
+    assert!(!strict_high(
+        &json!({"band": "high", "channel_deviation_count": "0"})
+    ));
+    assert!(strict_high(
+        &json!({"band": "high", "channel_deviation_count": 0})
+    ));
 }

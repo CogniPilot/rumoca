@@ -87,7 +87,24 @@ package Contact "Smooth sphere contact against a horizontal surface (world z up)
         tau := tau + cross(lowest, fi);
       end if;
     end for;
+    annotation(Documentation(info="<html>
+<p>Give the frame origin and its velocity in world coordinates. The rotation maps world
+vectors to the body frame, where the angular velocity (rad/s) and sphere centres (m)
+are defined. The returned force (N) and torque about the frame origin (N m) are both
+in world coordinates.</p>
+<p>Slip is evaluated at each sphere's lowest point and includes its spin. A rolling
+sphere can therefore have zero slip even when its centre moves.</p>
+</html>"));
   end groundWrench;
 
   function contactSoftplus = .Rumoca.Collision.contactSoftplus;
+  annotation(Documentation(info="<html>
+<p>Represent the underside of a body by spheres attached to its frame.
+<a href=\"modelica://Rumoca.MultiBodyLie.Contact.GroundContactBody\">GroundContactBody</a>
+connects to a mechanical frame. Use
+<a href=\"modelica://Rumoca.MultiBodyLie.Contact.groundWrench\">groundWrench</a> to
+compute the combined force and moment directly for prescribed motion.</p>
+<p>The horizontal plane defaults to world z = 0 m. The placement and number of spheres
+affect how the load is distributed.</p>
+</html>"));
 end Contact;

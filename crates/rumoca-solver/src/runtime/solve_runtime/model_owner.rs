@@ -20,10 +20,15 @@ impl SolveRuntimeModel {
         Self(ModelOwner::Correlated(root))
     }
 
-    pub(crate) fn copied(model: &SolveModel) -> Self {
-        Self(ModelOwner::Standalone(
-            rumoca_ir_solve::SolveExecutionSource::new(model.clone()),
-        ))
+    #[cfg(feature = "trajectory-sensitivity")]
+    pub(crate) fn from_execution_source(source: rumoca_ir_solve::SolveExecutionSource) -> Self {
+        Self(ModelOwner::Standalone(source))
+    }
+
+    pub(crate) fn copied(model: &SolveModel) -> Result<Self, rumoca_eval_solve::EvalSolveError> {
+        Ok(Self(ModelOwner::Standalone(
+            rumoca_ir_solve::SolveExecutionSource::new(model.clone())?,
+        )))
     }
 
     pub(super) fn execution_source(&self) -> rumoca_ir_solve::SolveExecutionSource {

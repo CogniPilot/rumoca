@@ -300,4 +300,9 @@ package SeaLight "Wind facets, coastal water and the visible air-water interface
     green=g*base+.87*crest+wetG*(1-coverage)+max(0,bubbleG)^(1/2.2)*coverage;
     blue=b*base+.91*crest+wetB*(1-coverage)+max(0,bubbleB)^(1/2.2)*coverage;
   end VisibleWater;
+  annotation(Documentation(info="<html>
+<p><code>FacetFootprint</code> estimates the width covered by a pixel from horizontal range,
+angular pixel size and ray slope. At the same slope, doubling the range doubles the footprint
+used for ripple detail.</p>
+</html>"));
 end SeaLight;

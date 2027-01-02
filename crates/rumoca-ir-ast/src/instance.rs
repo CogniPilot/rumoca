@@ -7,6 +7,9 @@
 //! and keyed by DefId, rather than bloating the core AST types with
 //! optional instance fields.
 
+#[cfg(test)]
+mod tests;
+
 use crate::AstIndexMap as IndexMap;
 use indexmap::IndexSet;
 use rumoca_core::{
@@ -938,6 +941,12 @@ pub struct InstanceConnectionFamily {
 /// lookups are O(1) with a cheap hasher for numeric keys.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InstanceOverlay {
+    /// Original subscripted endpoints removed from the equation list by
+    /// Instantiate. Numeric coordinates alone do not evidence index type.
+    /// Keyed by the class occurrence so the ordinary subscript checker sees
+    /// the same overrides and index domains as any other expression.
+    #[serde(default, skip_serializing_if = "FastIndexMap::is_empty")]
+    pub connection_selections: FastIndexMap<InstanceId, Vec<ComponentReference>>,
     /// Instance data for components, keyed by their InstanceId.
     pub components: FastIndexMap<InstanceId, InstanceData>,
     /// Instance data for classes, keyed by their InstanceId.
@@ -1029,6 +1038,85 @@ pub struct InstanceOverlay {
     next_id: u32,
 }
 
+/// A scalar connect endpoint selects outside the extent instantiation proved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpandedConnectionIndexError {
+    pub array: ComponentPath,
+    pub indices: Vec<i64>,
+    pub dimensions: Vec<i64>,
+}
+
+impl std::fmt::Display for ExpandedConnectionIndexError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "invalid subscripts {:?} for connection array `{}` of dimensions {:?} (MLS §10.5.1)",
+            self.indices, self.array, self.dimensions
+        )
+    }
+}
+
+/// The array extents that instantiation/typechecking proved for concrete
+/// component paths. This is a lookup boundary from an already-instantiated
+/// connection endpoint to its array owner, not an identity inferred from a
+/// rendered display name. An absent extent supplies no cardinality proof.
+pub struct ConnectionIndexExtents<'a> {
+    dimensions: rustc_hash::FxHashMap<ComponentPath, &'a [i64]>,
+}
+
+impl<'a> ConnectionIndexExtents<'a> {
+    pub fn from_overlay(overlay: &'a InstanceOverlay) -> Self {
+        let mut dimensions: rustc_hash::FxHashMap<_, _> = overlay
+            .array_parent_dims
+            .iter()
+            .map(|(path, dims)| (path.clone(), dims.as_slice()))
+            .collect();
+        for component in overlay.components.values() {
+            if !component.dims.is_empty()
+                && !component.has_unapplied_redeclare
+                && component.dims.iter().all(|extent| *extent >= 0)
+            {
+                dimensions
+                    .entry(component.qualified_name.to_component_path())
+                    .or_insert(&component.dims);
+            }
+        }
+        Self { dimensions }
+    }
+
+    /// Check scalar coordinates against known declared extents. The endpoint
+    /// may name a non-materialized coordinate, which is precisely why this
+    /// check must precede member matching.
+    pub fn validate(&self, endpoint: &QualifiedName) -> Result<(), ExpandedConnectionIndexError> {
+        for (part_index, (_, indices)) in endpoint.parts.iter().enumerate() {
+            if indices.is_empty() {
+                continue;
+            }
+            let mut root = QualifiedName {
+                parts: endpoint.parts[..=part_index].to_vec(),
+            };
+            root.parts[part_index].1.clear();
+            let array = root.to_component_path();
+            let Some(dims) = self.dimensions.get(&array) else {
+                continue;
+            };
+            if indices.len() > dims.len()
+                || indices
+                    .iter()
+                    .zip(dims.iter())
+                    .any(|(index, extent)| *index < 1 || index > extent)
+            {
+                return Err(ExpandedConnectionIndexError {
+                    array,
+                    indices: indices.clone(),
+                    dimensions: dims.to_vec(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 impl InstanceOverlay {
     /// Create a new empty overlay.
     pub fn new() -> Self {
@@ -1070,6 +1158,20 @@ impl InstanceOverlay {
     pub fn add_class(&mut self, data: ClassInstanceData) {
         let key = data.instance_id;
         self.classes.insert(key, data);
+    }
+
+    /// Register a class together with the source indices of its extracted
+    /// connections. Classes without selections need no secondary map entry.
+    pub fn add_class_with_selections(
+        &mut self,
+        data: ClassInstanceData,
+        selections: Vec<ComponentReference>,
+    ) {
+        if !selections.is_empty() {
+            self.connection_selections
+                .insert(data.instance_id, selections);
+        }
+        self.add_class(data);
     }
 
     /// Get instance data for a component by InstanceId.
@@ -1147,6 +1249,3 @@ pub struct RecordConstructorInput {
     /// The field has a declared binding, which an omitted argument takes.
     pub has_default: bool,
 }
-
-#[cfg(test)]
-mod tests;

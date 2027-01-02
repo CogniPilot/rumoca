@@ -13,7 +13,6 @@ pub(crate) struct FunctionSignature {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CallTypeOverrides {
-    by_alias: HashMap<String, HashMap<DefId, DefId>>,
     by_alias_def_id: HashMap<DefId, HashMap<DefId, DefId>>,
     unqualified: HashMap<DefId, DefId>,
 }
@@ -24,38 +23,46 @@ impl CallTypeOverrides {
         call: &rumoca_ir_ast::ComponentReference,
         declaration_type: DefId,
     ) -> Option<DefId> {
-        let alias = call.parts.first().map(|part| part.ident.text.as_ref());
-        self.specialized_declared_type(alias, declaration_type)
+        let overrides = if call.parts.len() == 1 {
+            &self.unqualified
+        } else {
+            self.call_alias_overrides(call)?
+        };
+        overrides.get(&declaration_type).copied()
     }
 
-    pub(crate) fn specialized_declared_type(
+    pub(crate) fn specialized_declared_type(&self, declaration_type: DefId) -> Option<DefId> {
+        self.unqualified.get(&declaration_type).copied()
+    }
+
+    /// A package alias is the resolved declaration, never the spelling of
+    /// the first segment. Two same-spelled aliases in distinct lexical scopes
+    /// cannot select each other's specialized types.
+    fn call_alias_overrides(
         &self,
-        alias: Option<&str>,
-        declaration_type: DefId,
-    ) -> Option<DefId> {
-        let alias_specialization = alias
-            .and_then(|alias| self.by_alias.get(alias))
-            .and_then(|overrides| overrides.get(&declaration_type));
-        alias_specialization
-            .or_else(|| self.unqualified.get(&declaration_type))
-            .copied()
+        call: &rumoca_ir_ast::ComponentReference,
+    ) -> Option<&HashMap<DefId, DefId>> {
+        let (_, namespace) = call.parts.split_last()?;
+        namespace
+            .iter()
+            .rev()
+            .find_map(|part| self.by_alias_def_id.get(&part.def_id?))
     }
 
     pub(crate) fn call_substitutions(
         &self,
         call: &rumoca_ir_ast::ComponentReference,
     ) -> Vec<(DefId, DefId)> {
-        let mut substitutions = self.unqualified.clone();
-        if let Some(alias) = call.parts.first()
-            && let Some(overrides) = self.by_alias.get(alias.ident.text.as_ref())
-        {
-            substitutions.extend(
-                overrides
-                    .iter()
-                    .map(|(&source, &effective)| (source, effective)),
-            );
-        }
-        let mut substitutions = substitutions.into_iter().collect::<Vec<_>>();
+        let overrides = if call.parts.len() == 1 {
+            Some(&self.unqualified)
+        } else {
+            self.call_alias_overrides(call)
+        };
+        let mut substitutions = overrides
+            .into_iter()
+            .flat_map(|overrides| overrides.iter())
+            .map(|(&source, &effective)| (source, effective))
+            .collect::<Vec<_>>();
         substitutions.sort_unstable_by_key(|(source, _)| source.index());
         substitutions
     }
@@ -106,28 +113,12 @@ pub(crate) fn build_function_signatures(tree: &ClassTree) -> HashMap<DefId, Func
     signatures
 }
 
-/// Every input [`build_call_type_overrides`] reads: the class and, in map
-/// order, each instance override's key, alias and target. Order is part of the
-/// key because a later override of the same alias replaces an earlier one.
-#[derive(Clone, PartialEq, Eq)]
+/// All semantic inputs to the per-tree override computation are resolved
+/// declaration identities. A rendered alias name is neither a key nor a value.
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct CallTypeOverridesKey {
     class_def_id: DefId,
-    instance_overrides: Option<Vec<(DefId, String, DefId)>>,
-}
-
-/// Hashes the ids and only the length of each alias; equality still compares
-/// the alias text, so keys whose aliases differ land in one bucket and stay
-/// distinct.
-impl std::hash::Hash for CallTypeOverridesKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.class_def_id.hash(state);
-        self.instance_overrides.is_some().hash(state);
-        for (alias_def_id, alias, target_def_id) in self.instance_overrides.iter().flatten() {
-            alias_def_id.hash(state);
-            alias.len().hash(state);
-            target_def_id.hash(state);
-        }
-    }
+    instance_overrides: Option<Vec<(DefId, DefId)>>,
 }
 
 impl CallTypeOverridesKey {
@@ -135,16 +126,12 @@ impl CallTypeOverridesKey {
         Self {
             class_def_id,
             instance_overrides: instance_overrides.map(|overrides| {
-                overrides
+                let mut identities = overrides
                     .iter()
-                    .map(|(&alias_def_id, class_override)| {
-                        (
-                            alias_def_id,
-                            class_override.alias.clone(),
-                            class_override.target_def_id,
-                        )
-                    })
-                    .collect()
+                    .map(|(&slot, replacement)| (slot, replacement.target_def_id))
+                    .collect::<Vec<_>>();
+                identities.sort_unstable_by_key(|(slot, _)| slot.index());
+                identities
             }),
         }
     }
@@ -209,78 +196,57 @@ fn build_call_type_overrides(
     let Some(class) = tree.get_class_by_def_id(class_def_id) else {
         return CallTypeOverrides::default();
     };
-    let mut aliases = IndexMap::default();
-    let mut visiting = HashSet::new();
-    collect_package_aliases(tree, class, &mut aliases, &mut visiting);
-    if let Some(instance_overrides) = instance_overrides {
-        for class_override in instance_overrides.values() {
-            aliases.insert(class_override.alias.clone(), class_override.target_def_id);
+    let mut alias_targets = HashMap::new();
+    for scope in std::iter::successors(class.scope_id, |scope| tree.scope_tree.parent(*scope)) {
+        let visible = tree.scope_tree.effective_members(scope);
+        let imports = tree
+            .scope_tree
+            .get(scope)
+            .into_iter()
+            .flat_map(|scope| &scope.imports)
+            .flat_map(|import| match import {
+                rumoca_ir_ast::ScopeImport::Qualified { def_id, .. }
+                | rumoca_ir_ast::ScopeImport::Renamed { def_id, .. } => vec![*def_id],
+                rumoca_ir_ast::ScopeImport::Unqualified { names, .. } => {
+                    names.values().copied().collect()
+                }
+            });
+        for def_id in visible.values().copied().chain(imports) {
+            if tree
+                .get_class_by_def_id(def_id)
+                .is_some_and(|member| member.class_type == ClassType::Package)
+            {
+                alias_targets.insert(def_id, def_id);
+            }
         }
     }
-
-    let by_alias = aliases
+    if let Some(instance_overrides) = instance_overrides {
+        for (&slot, replacement) in instance_overrides {
+            alias_targets.insert(slot, replacement.target_def_id);
+        }
+    }
+    let by_alias_def_id = alias_targets
         .into_iter()
-        .filter_map(|(alias, package_def_id)| {
-            let overrides = nested_type_specializations(tree, package_def_id);
-            (!overrides.is_empty()).then_some((alias, overrides))
-        })
-        .collect();
-    let by_alias_def_id = instance_overrides
-        .into_iter()
-        .flat_map(|overrides| overrides.iter())
-        .map(|(alias_def_id, class_override)| {
-            (
-                *alias_def_id,
-                nested_type_specializations(tree, class_override.target_def_id),
-            )
-        })
+        .map(|(slot, target)| (slot, nested_type_specializations(tree, target)))
         .collect();
     let unqualified = enclosing_package_def_id(tree, class_def_id)
         .map(|package_def_id| nested_type_specializations(tree, package_def_id))
         .unwrap_or_default();
     CallTypeOverrides {
-        by_alias,
         by_alias_def_id,
         unqualified,
     }
 }
 
 fn enclosing_package_def_id(tree: &ClassTree, class_def_id: DefId) -> Option<DefId> {
-    let qualified_name = tree.def_map.get(&class_def_id)?;
-    tree.enclosing_class_names_of(qualified_name)
-        .filter_map(|name| tree.get_class_by_qualified_name(name))
-        .find(|class| class.class_type == ClassType::Package)
-        .and_then(|class| class.def_id)
-}
-
-fn collect_package_aliases(
-    tree: &ClassTree,
-    class: &ClassDef,
-    aliases: &mut IndexMap<String, DefId>,
-    visiting: &mut HashSet<DefId>,
-) {
-    let Some(class_def_id) = class.def_id else {
-        return;
-    };
-    if !visiting.insert(class_def_id) {
-        return;
-    }
-    for extend in &class.extends {
-        if let Some(base) = extend
-            .base_def_id
-            .and_then(|def_id| tree.get_class_by_def_id(def_id))
-        {
-            collect_package_aliases(tree, base, aliases, visiting);
-        }
-    }
-    for (name, nested) in &class.classes {
-        if nested.class_type == ClassType::Package
-            && let Some(def_id) = nested.def_id
-        {
-            aliases.insert(name.clone(), def_id);
-        }
-    }
-    visiting.remove(&class_def_id);
+    let scope = tree.get_class_by_def_id(class_def_id)?.scope_id?;
+    let enclosing = tree.scope_tree.parent(scope)?;
+    std::iter::successors(Some(enclosing), |scope| tree.scope_tree.parent(*scope))
+        .filter_map(|scope| tree.scope_to_class.get(&scope).copied())
+        .find(|id| {
+            tree.get_class_by_def_id(*id)
+                .is_some_and(|class| class.class_type == ClassType::Package)
+        })
 }
 
 fn nested_type_specializations(
@@ -648,4 +614,77 @@ fn collect_function_components(
     visiting.remove(&def_id);
     cache.insert(def_id, components.clone());
     components
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use rumoca_ir_ast::{ComponentRefPart, ComponentReference};
+
+    fn same_spelling_call(root: DefId) -> ComponentReference {
+        ComponentReference {
+            local: false,
+            parts: vec![
+                ComponentRefPart {
+                    ident: rumoca_core::Token {
+                        text: "Medium".into(),
+                        ..Default::default()
+                    },
+                    subs: None,
+                    def_id: Some(root),
+                },
+                ComponentRefPart {
+                    ident: rumoca_core::Token {
+                        text: "f".into(),
+                        ..Default::default()
+                    },
+                    subs: None,
+                    def_id: Some(DefId::new(3)),
+                },
+            ],
+            span: rumoca_core::Span::DUMMY,
+            qualified_display_name: None,
+        }
+    }
+
+    #[test]
+    fn specialized_aliases_compare_declarations_not_spelling() {
+        let (a, b, c, source, target_a, target_b) = (
+            DefId::new(10),
+            DefId::new(11),
+            DefId::new(12),
+            DefId::new(20),
+            DefId::new(21),
+            DefId::new(22),
+        );
+        let overrides = CallTypeOverrides {
+            by_alias_def_id: [
+                (a, HashMap::from([(source, target_a)])),
+                (b, HashMap::from([(source, target_b)])),
+            ]
+            .into_iter()
+            .collect(),
+            unqualified: HashMap::from([(source, DefId::new(99))]),
+        };
+        assert_eq!(
+            overrides.specialized_type(&same_spelling_call(a), source),
+            Some(target_a)
+        );
+        assert_eq!(
+            overrides.specialized_type(&same_spelling_call(b), source),
+            Some(target_b)
+        );
+        assert_eq!(
+            overrides.specialized_type(&same_spelling_call(c), source),
+            None
+        );
+        assert_eq!(
+            overrides.call_substitutions(&same_spelling_call(a)),
+            vec![(source, target_a)]
+        );
+        assert_eq!(
+            overrides.call_substitutions(&same_spelling_call(b)),
+            vec![(source, target_b)]
+        );
+    }
 }

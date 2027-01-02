@@ -345,6 +345,15 @@ pub(super) fn insert_normalized_certification(
         "model_states".to_string(),
         to_value(serde_json::to_value(states))?,
     );
+    if let Some(progress) = root
+        .get_mut("pipeline_progress")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        progress.insert(
+            "certified_simulations_strict_high".to_string(),
+            serde_json::json!(certified.len()),
+        );
+    }
     root.insert(
         "certified_strict_high_models".to_string(),
         to_value(serde_json::to_value(&certified))?,

@@ -28,4 +28,10 @@ algorithm
     projectedTangent1 := mu * scale * tangent1 / slip;
     projectedTangent2 := mu * scale * tangent2 / slip;
   end if;
+  annotation(Documentation(info="<html>
+<p>Supply normal and two tangential components in the same units. With zero friction the
+tangential outputs vanish and only a nonnegative normal component can remain. For
+positive friction the tangential magnitude is bounded by the coefficient times the
+projected normal.</p>
+</html>"));
 end projectCone;

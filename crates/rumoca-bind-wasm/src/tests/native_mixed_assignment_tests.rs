@@ -2,11 +2,10 @@
 
 mod calls;
 mod exact_schedules;
-mod execution;
 mod program;
 
+use super::native_execution::NativeExecution;
 use super::*;
-use execution::NativeExecution;
 
 const MIXED: &str = r#"
 model NativeMixed

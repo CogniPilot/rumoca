@@ -56,6 +56,13 @@ impl SolveModel {
         self.problem.solve_layout.solver_scalar_count()
     }
 
+    /// The declaration's finite positive nominal, without start expansion.
+    /// Public FMI state nominals describe the coordinates, not the solver's
+    /// private tolerance scale for a particular initial value.
+    pub fn solver_variable_nominal(&self, index: usize) -> f64 {
+        positive_nominal(self.solver_nominals.get(index).copied())
+    }
+
     /// Return a finite positive scale for one solver variable.
     ///
     /// The declared nominal is the baseline. A larger start magnitude expands
@@ -86,11 +93,15 @@ impl SolveModel {
 
 /// The declared nominal, expanded by a larger finite start magnitude.
 fn variable_scale(nominal: Option<f64>, start: Option<f64>) -> f64 {
-    let nominal = nominal
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .unwrap_or(1.0);
+    let nominal = positive_nominal(nominal);
     let start_magnitude = start
         .filter(|value| value.is_finite())
         .map_or(0.0, f64::abs);
     nominal.max(start_magnitude)
+}
+
+fn positive_nominal(nominal: Option<f64>) -> f64 {
+    nominal
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(1.0)
 }

@@ -8,6 +8,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+bincode = { workspace = true }
+blake3 = { workspace = true }
 indexmap = { workspace = true }
 rumoca-eval-solve = { workspace = true }
 rumoca-ir-dae = { workspace = true }

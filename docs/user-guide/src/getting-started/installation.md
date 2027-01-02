@@ -1,31 +1,43 @@
 # Installation
 
-Rumoca is distributed from **GitHub Releases**: prebuilt binaries, Python
-wheels, the VS Code extension, and WASM assets. It is not published to
-crates.io.
+For the [Quick Start](./quickstart.md) install the command-line program
+`rumoca`. The ball and [coffee](./first-model.md) examples run without
+external libraries. If you only want to edit an equation and see its
+solution, open the [Playground](https://cognipilot.github.io/rumoca/).
 
 ## Prebuilt Binaries (Recommended)
 
-Linux and macOS:
+Choose a binary for your operating system and processor from
+[GitHub Releases](https://github.com/CogniPilot/rumoca/releases), or
+review the [installer](https://github.com/CogniPilot/rumoca/blob/main/infra/install/install.sh)
+before using this shortcut on Linux or macOS.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/cognipilot/rumoca/main/infra/install/install.sh | bash
 ```
 
-Install a specific version, and optionally the `rumoca-lsp` language server:
+To reproduce an older environment, substitute its release tag in the
+following example. The additional `--with-lsp` installs the language
+server. The example tag is historical and may lack newer commands.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/cognipilot/rumoca/main/infra/install/install.sh | bash -s -- --version v0.8.0 --with-lsp
 ```
 
-Windows PowerShell uses `infra/install/install.ps1` from the same directory.
+Windows users can use the [PowerShell installer](https://github.com/CogniPilot/rumoca/blob/main/infra/install/install.ps1).
 
-The installer places binaries in `~/.local/bin` by default; override with
-`--bin-dir <path>`. Check the result with:
+The shell installer uses `~/.local/bin` unless you set `--bin-dir`.
+Add that directory to your shell's `PATH` if necessary, then check
+which version your terminal finds.
 
 ```bash
 rumoca --version
 ```
+
+Look for `rumoca` followed by a version. Record that version and, if
+available, the output of `rumoca build-info`. A release binary can differ
+from a source checkout. Check `rumoca sim --help` before using a flag
+from a newer guide. You can now [simulate the ball](./quickstart.md).
 
 ## VS Code Extension
 
@@ -36,19 +48,26 @@ separate compiler install. See [VS Code Extension](../tools/vscode.md).
 
 ## Python Package
 
+For Python, use a virtual environment with Python 3.10 or later. The
+command below installs the core package. The [Python walkthrough](../tools/python.md)
+lists the extras needed for plots and data frames.
+
 ```bash
 pip install rumoca
 ```
 
-The Python package exposes the compiler for scripting and notebook use.
+Check the CLI separately with `rumoca --version` before following shell examples.
 
 ## Shell Completions
+
+Create the destination directory first with
+`mkdir -p ~/.local/share/bash-completion/completions`.
 
 ```bash
 rumoca completions bash > ~/.local/share/bash-completion/completions/rumoca
 ```
 
-Other shells (zsh, fish, …) are supported; run `rumoca completions --help`.
+Run `rumoca completions --help` for the list of supported shells.
 
 ## From Source
 
@@ -61,7 +80,9 @@ cd rumoca
 cargo build --workspace
 ```
 
-For interactive simulation, prefer release builds:
+From the checkout root, use `./target/debug/rumoca --version` to check
+the local build. Building the workspace does not add `rumoca` to your
+shell's path. For a release build of just the CLI, try the following.
 
 ```bash
 cargo run -p rumoca --release -- --help
@@ -75,16 +96,14 @@ documented in the
 
 ## Modelica Library Dependencies
 
-The repository examples use pinned Modelica dependencies declared in
+Some repository examples use pinned Modelica dependencies declared in
 `examples/modelica_dependencies.toml`. Fetch them with:
 
 ```bash
 cargo xtask repo modelica-deps ensure
 ```
 
-This downloads the Modelica Standard Library (MSL) and the CogniPilot
-Modelica Models (CMM) into `target/`. The repository's committed VS Code
-settings point at those directories with workspace-relative paths, so the
-examples work as soon as the download finishes. See
-[Using Modelica Libraries](../language/libraries.md) for how library lookup
-works in general.
+The repository records library locations in `examples/rumoca-workspace.toml`
+relative to that file. The command can download dependencies into
+`target/`. A direct CLI run may still need `--source-root`. See
+[Using Modelica Libraries](../language/libraries.md) for package lookup.

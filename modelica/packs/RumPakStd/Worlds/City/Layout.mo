@@ -29,4 +29,12 @@ package Layout "Dimensions of the downtown junction in the local ENU frame"
   algorithm
     height := if abs(east) >= curbOffset and abs(north) >= curbOffset then roadElevation + sidewalkRise else roadElevation;
   end elevation;
+  annotation(Documentation(info="<html>
+<p>The origin is the centre of two crossing streets. Each has two 3 m lanes on either
+side of its centreline.
+<a href=\"modelica://RumPakStd.Worlds.City.Layout.elevation\">elevation</a> returns the
+road height until both absolute coordinates reach the curb offset of 6 m.</p>
+<p>At east 6 m and north 0 m the ground is at road level, 0 m. At east 6 m and north 6 m
+the sidewalk starts at 0.15 m.</p>
+</html>"));
 end Layout;

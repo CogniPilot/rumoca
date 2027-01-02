@@ -474,7 +474,7 @@ reaped) on a per-model timeout.
 
 ### Checking OMC reference accuracy
 
-The tracked [reference settings](../../../../crates/rumoca-test-msl/tests/msl_tests/msl_omc_reference_tolerances.json)
+The tracked [reference settings](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-test-msl/tests/msl_tests/msl_omc_reference_tolerances.json)
 use qualified class names across OMC versions. Each row names one observable,
 a reason and an investigation destination. A `tolerance` selects a tighter
 comparison. The destination is a hypothesis. It does not decide the score.

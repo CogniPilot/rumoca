@@ -5,7 +5,7 @@
 //! The output should be nearly identical to the source, except for whitespace.
 
 use crate::{
-    Causality, ClassDef, Component, Connection, EnumLiteral, Expression, Extend,
+    Causality, ClassDef, Component, Connection, EnumDefinition, EnumLiteral, Expression, Extend,
     ExtendModification, Import, Statement, StatementBlock, StoredDefinition, Variability,
 };
 use std::fmt::Write;
@@ -55,20 +55,22 @@ fn write_equations(out: &mut String, equations: &[crate::Equation], inner_indent
 
 /// Convert an extend modification to Modelica string representation.
 fn extend_modification_to_string(m: &ExtendModification) -> String {
-    let each_prefix = if m.each { "each " } else { "" };
-    let final_prefix = if m.final_ { "final " } else { "" };
-    if m.redeclare
-        && let Some(redeclare_expr) = redeclare_assignment_to_string(&m.expr)
-    {
+    source_modification(&m.expr, m.each, m.final_, m.redeclare)
+}
+
+fn source_modification(expr: &Expression, each: bool, final_: bool, redeclare: bool) -> String {
+    let each_prefix = if each { "each " } else { "" };
+    let final_prefix = if final_ { "final " } else { "" };
+    if redeclare && let Some(redeclare_expr) = redeclare_assignment_to_string(expr) {
         return format!(
             "redeclare {}{}{}",
-            final_prefix, each_prefix, redeclare_expr
+            each_prefix, final_prefix, redeclare_expr
         );
     }
-    let redeclare_prefix = if m.redeclare { "redeclare " } else { "" };
+    let redeclare_prefix = if redeclare { "redeclare " } else { "" };
     format!(
         "{}{}{}{}",
-        redeclare_prefix, final_prefix, each_prefix, m.expr
+        redeclare_prefix, each_prefix, final_prefix, expr
     )
 }
 
@@ -238,16 +240,41 @@ impl StoredDefinition {
 }
 
 impl ClassDef {
+    fn write_enumeration(&self, out: &mut String, enumeration: &EnumDefinition) {
+        let literals = match enumeration {
+            EnumDefinition::Wildcard => ":".to_string(),
+            EnumDefinition::Explicit(literals) => literals
+                .iter()
+                .map(enum_literal_to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        write!(out, " = enumeration({literals})").expect("write to String never fails");
+        write_description(out, &self.description);
+        if !self.annotation.is_empty() {
+            let annotations = self
+                .annotation
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            write!(out, " annotation({})", annotations.join(", "))
+                .expect("write to String never fails");
+        }
+        writeln!(out, ";").expect("write to String never fails");
+    }
+
     /// Convert a class definition to Modelica syntax.
     pub fn to_modelica(&self, indent: &str) -> String {
         let mut out = String::new();
         let inner_indent = format!("{}  ", indent);
 
         // Class header with prefixes
+        write!(out, "{}", indent).expect("write to String never fails");
+        if self.is_final {
+            write!(out, "final ").expect("write to String never fails");
+        }
         if self.encapsulated {
-            write!(out, "{}encapsulated ", indent).expect("write to String never fails");
-        } else {
-            write!(out, "{}", indent).expect("write to String never fails");
+            write!(out, "encapsulated ").expect("write to String never fails");
         }
         if self.partial {
             write!(out, "partial ").expect("write to String never fails");
@@ -266,6 +293,11 @@ impl ClassDef {
             return out;
         }
 
+        if let Some(enumeration) = &self.enumeration {
+            self.write_enumeration(&mut out, enumeration);
+            return out;
+        }
+
         write_description(&mut out, &self.description);
 
         writeln!(out).expect("write to String never fails");
@@ -278,17 +310,6 @@ impl ClassDef {
         // Extends
         for ext in &self.extends {
             writeln!(out, "{}{}", inner_indent, ext.to_modelica())
-                .expect("write to String never fails");
-        }
-
-        // Enumeration literals
-        if !self.enum_literals.is_empty() {
-            let literals: Vec<_> = self
-                .enum_literals
-                .iter()
-                .map(enum_literal_to_string)
-                .collect();
-            writeln!(out, "{}enumeration({});", inner_indent, literals.join(", "))
                 .expect("write to String never fails");
         }
 
@@ -369,6 +390,41 @@ impl ClassDef {
 }
 
 impl Component {
+    fn render_modifications(&self) -> Vec<String> {
+        // Parsed arguments retain their order, nested selections and prefixes.
+        // Synthetic components may only supply the split semantic attributes.
+        if !self.source_modifications.is_empty() {
+            let flag = |flags: &[bool], i| flags.get(i).copied().unwrap_or(false);
+            return self
+                .source_modifications
+                .iter()
+                .enumerate()
+                .map(|(i, value)| {
+                    source_modification(
+                        value,
+                        flag(&self.source_modification_each_flags, i),
+                        flag(&self.source_modification_final_flags, i),
+                        flag(&self.source_modification_redeclare_flags, i),
+                    )
+                })
+                .collect();
+        }
+        // A start attribute and a binding are independent (MLS §4.9.6).
+        let mut mods: Vec<_> = self
+            .modifications
+            .iter()
+            .map(|(name, expr)| format_modification(name, expr, &self.each_modifications))
+            .collect();
+        if self.start_is_modification
+            && !self.modifications.contains_key("start")
+            && !matches!(self.start, Expression::Empty { .. })
+        {
+            let each = if self.start_has_each { "each " } else { "" };
+            mods.push(format!("{each}start = {}", self.start));
+        }
+        mods
+    }
+
     /// Convert a component to Modelica syntax.
     pub fn to_modelica(&self) -> String {
         let mut out = String::new();
@@ -422,26 +478,12 @@ impl Component {
         // Name
         write!(out, " {}", self.name).expect("write to String never fails");
 
-        // Modifications
-        if !self.modifications.is_empty() {
-            let each_mods = &self.each_modifications;
-            let mods: Vec<_> = self
-                .modifications
-                .iter()
-                .map(|(name, expr)| format_modification(name, expr, each_mods))
-                .collect();
+        let mods = self.render_modifications();
+        if !mods.is_empty() {
             write!(out, "({})", mods.join(", ")).expect("write to String never fails");
         }
-
-        // Binding expression
-        if self.has_explicit_binding {
-            write!(out, " = {}", self.start).expect("write to String never fails");
-        } else if !matches!(self.start, Expression::Empty { .. }) && self.start_is_modification {
-            if self.start_has_each {
-                write!(out, "(each start = {})", self.start).expect("write to String never fails");
-            } else {
-                write!(out, "(start = {})", self.start).expect("write to String never fails");
-            }
+        if let Some(binding) = self.binding.as_ref().filter(|_| self.has_explicit_binding) {
+            write!(out, " = {binding}").expect("write to String never fails");
         }
 
         // Condition

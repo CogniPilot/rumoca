@@ -70,6 +70,11 @@ package FixedStep "Fixed time grids and first-order updates"
     output Real point;
   algorithm
     point := x+h*(weight*rate);
+    annotation(Documentation(info="<html>
+<p>Multiply the initial derivative by the step duration and stage weight, then add it to
+the original state. With weight 1 the result is the forward Euler prediction. Evaluate
+the second derivative sample at that predicted state.</p>
+</html>"));
   end heunPredictor;
 
   function heunCorrector "Blend the rates from a two-stage explicit step"
@@ -82,6 +87,11 @@ package FixedStep "Fixed time grids and first-order updates"
     output Real point;
   algorithm
     point := x+h*(firstWeight*firstRate+lastWeight*lastRate);
+    annotation(Documentation(info="<html>
+<p>Pass the original state and step duration, then each weight followed by its derivative
+sample. For the explicit trapezoidal rule use equal weights of 0.5 with the initial
+rate and the rate at the Euler prediction.</p>
+</html>"));
   end heunCorrector;
 
   function duration "Remaining time to a scheduled boundary"
@@ -214,4 +224,15 @@ package FixedStep "Fixed time grids and first-order updates"
       end for;
     end if;
   end linearlyImplicit;
+  annotation(Documentation(info="<html>
+<p>For a scalar Heun step on <code>dx/dt = -x</code> with time in seconds and decay rate
+1/s, start at 1 and take a 0.1 s step.
+<a href=\"modelica://Rumoca.DifferentialEquations.FixedStep.heunPredictor\">heunPredictor</a>
+with weight 1 gives 0.9. Evaluate the rate there, then use
+<a href=\"modelica://Rumoca.DifferentialEquations.FixedStep.heunCorrector\">heunCorrector</a>
+with weights 0.5 and rates -1 and -0.9. The result is 0.905, close to
+<code>exp(-0.1)</code>.</p>
+<p>The caller evaluates the derivatives. Keep the original state for the correction and
+use the same step duration in both stages.</p>
+</html>"));
 end FixedStep;

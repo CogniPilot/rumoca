@@ -36,4 +36,9 @@ package SceneQuery "Pure contact and load queries for one articulated step"
     count := suppliedCount;
     effort := suppliedEffort;
   end useExternalInputs;
+  annotation(Documentation(info="<html>
+<p>Call <code>queryScene</code> at the pose used for one articulated step. Use
+<code>useExternalInputs</code> when the surrounding scene has already computed the
+corresponding contacts and loads.</p>
+</html>"));
 end SceneQuery;

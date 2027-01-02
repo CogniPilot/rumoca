@@ -91,4 +91,9 @@ package MicroduckTests "MicroDuck tree kinematics and independent jaw mechanics"
       "MicroDuck must support its weight and keep its trunk upright");
     annotation(experiment(StopTime=4, Interval=0.002, Tolerance=1e-6));
   end StandingBalance;
+  annotation(Documentation(info="<html>
+<p><code>InitialPose</code> checks the height derived from the rest geometry.
+<code>ArticulatedBeak</code> checks that the open lower beak transfers loads through its own
+hinge.</p>
+</html>"));
 end MicroduckTests;

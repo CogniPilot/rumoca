@@ -328,7 +328,8 @@ fn counted_cells_give_each_of_eight_axes_its_own_counter_in_row_major_order() {
             }
             e.push(I::I64ExtendI32U);
             e.push(I::I64Store(CELL));
-        });
+        })
+        .unwrap();
         e.push(I::I32Const(0));
     });
     assert_eq!(op_counts(&module).1, 8);
@@ -424,4 +425,14 @@ fn operators(bytes: &[u8]) -> Vec<String> {
         }
     }
     names
+}
+
+#[test]
+fn row_major_target_geometry_narrows_the_core_owner_without_overflow() {
+    use super::super::cells::target_geometry;
+    assert_eq!(target_geometry(&[]).unwrap(), (vec![], 1));
+    assert_eq!(target_geometry(&[2, 3, 4]).unwrap(), (vec![12, 4, 1], 24));
+    assert_eq!(target_geometry(&[2, 0, 4]).unwrap(), (vec![0, 4, 1], 0));
+    assert!(target_geometry(&[2, u32::MAX]).is_err());
+    assert!(target_geometry(&[1, u32::MAX, 2]).is_err());
 }

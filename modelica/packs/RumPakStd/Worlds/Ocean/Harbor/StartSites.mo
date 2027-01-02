@@ -40,4 +40,13 @@ package StartSites "Harbor launch survey in east, north, up metres and ENU yaw r
   equation
     (bedHeight,normal)=Bathymetry.plane(shelfEast,shelfNorth);
   end Survey;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.StartSites.Survey\">Survey</a> to
+locate the island, committee station and boardwalk in the same east, north, up frame.
+The <code>walk</code> output gives only east and north in metres. For a height
+comparison include the third component of <code>boardwalkOrigin</code> as well.</p>
+<p>For example, the local origin of
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Boardwalk\">Boardwalk</a> is at east 36 m
+and north 36.9 m in the Ocean world.</p>
+</html>"));
 end StartSites;

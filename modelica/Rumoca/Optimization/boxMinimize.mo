@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 within Rumoca.Optimization;
 partial function boxMinimize "Local minimization with projected gradient, spectral step and Armijo backtracking"
-  partial function Objective
+  partial function Objective "Scalar objective and gradient in design coordinates"
     input Real x[:];
     input Real context[:];
     output Real value;
     output Real gradient[size(x,1)];
+    annotation(Documentation(info="<html>
+<p>Return a scalar value and one derivative per design variable in the order of
+<code>x</code>. The solver passes <code>context</code> unchanged at every evaluation.
+For a squared distance to a fixed vector of matching length, the gradient is
+<code>2*(x - context)</code>.</p>
+</html>"));
   end Objective;
-  replaceable function evaluate = Objective;
+  replaceable function evaluate = Objective
+    "Objective implementation evaluated at initial and trial points"
+    annotation(Documentation(info="<html>
+<p>Redeclare this function when specializing the minimizer. A line search can call it
+several times before accepting a point. Return a value and gradient for the same
+design vector and context on every call.</p>
+</html>"));
   input Real context[:];
   input Real start[:],lower[size(start,1)],upper[size(start,1)];
   input Integer maxIterations(min=0)=100;
@@ -51,4 +63,14 @@ algorithm
     step:=if s*y>1e-18 then min(100,max(1e-6,(s*s)/(s*y))) else 1;
     x:=trial;value:=trialValue;gradient:=nextGradient;iterations:=k+1;
   end for;
+  annotation(Documentation(info="<html>
+<p>This is a partial function. Redeclare <code>evaluate</code> with the
+<a href=\"modelica://Rumoca.Optimization.boxMinimize.Objective\">Objective</a>
+signature. Set each lower bound strictly below its upper bound. The search clips the
+start to the box before evaluating the objective.</p>
+<p>The defaults allow 100 updates and use a projected-gradient tolerance of 1e-6. A
+failed line search or an iteration limit can end the search above tolerance. Check
+<code>residual</code> before treating the point as stationary. Only the first
+<code>count</code> rows of <code>samples</code> hold requested checkpoints.</p>
+</html>"));
 end boxMinimize;

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 pub(super) fn workspace_root() -> PathBuf {
@@ -39,26 +39,6 @@ pub(super) fn collect_ir_crate_rs_files(root: &Path) -> Vec<PathBuf> {
         collect_rs_files(&crate_dir.join("src"), &mut files);
     }
     files
-}
-pub(super) fn public_hash_collection_field_location(
-    path: &Path,
-    line_idx: usize,
-    line: &str,
-) -> Option<String> {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with("//") || trimmed.contains("fn ") || trimmed.contains("->") {
-        return None;
-    }
-    let is_pub_field = trimmed.starts_with("pub ") && trimmed.contains(": ");
-    if !is_pub_field {
-        return None;
-    }
-    let type_part = &trimmed[trimmed.find(": ").unwrap() + 2..];
-    let uses_std_map = type_part.starts_with("HashMap<")
-        || type_part.starts_with("HashSet<")
-        || type_part.starts_with("std::collections::HashMap<")
-        || type_part.starts_with("std::collections::HashSet<");
-    uses_std_map.then(|| format!("{}:{}", path.display(), line_idx + 1))
 }
 pub(super) fn public_scalarize_function_location(
     path: &Path,
@@ -413,47 +393,6 @@ pub(super) fn workspace_crate_dirs(root: &Path) -> Vec<PathBuf> {
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect()
-}
-
-pub(super) fn is_cross_crate_pub_type_alias(trimmed: &str) -> bool {
-    if !trimmed.starts_with("pub type ") {
-        return false;
-    }
-    let Some((_, rhs)) = trimmed.split_once('=') else {
-        return false;
-    };
-    let rhs = rhs.trim_start();
-    rhs.starts_with("rumoca_") || rhs.starts_with("::rumoca_")
-}
-
-pub(super) fn cross_crate_alias(line: &str) -> Option<String> {
-    let trimmed = line.trim_start();
-    if !trimmed.starts_with("use rumoca_") {
-        return None;
-    }
-    let (_, alias) = trimmed.split_once(" as ")?;
-    alias
-        .trim_end_matches(';')
-        .split_whitespace()
-        .next()
-        .map(str::to_string)
-}
-
-pub(super) fn cross_crate_public_export_statement<'a>(
-    line: &'a str,
-    cross_crate_aliases: &BTreeSet<String>,
-) -> Option<&'a str> {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with("pub use rumoca_") || is_cross_crate_pub_type_alias(trimmed) {
-        Some(trimmed)
-    } else if let Some(rest) = trimmed.strip_prefix("pub use ")
-        && let Some((alias, _)) = rest.split_once("::")
-        && cross_crate_aliases.contains(alias)
-    {
-        Some(trimmed)
-    } else {
-        None
-    }
 }
 
 pub(super) fn normalized_rel_path(rel: &Path) -> String {

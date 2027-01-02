@@ -27,7 +27,7 @@ use crate::navigation;
 pub struct GalecLanguageServer {
     client: Client,
     /// URI key → current full source text (FULL text sync).
-    documents: Arc<RwLock<HashMap<String, String>>>,
+    documents: Arc<RwLock<HashMap<Url, String>>>,
 }
 
 impl GalecLanguageServer {
@@ -54,14 +54,14 @@ impl GalecLanguageServer {
 
     /// The current text of a document by URI, if open.
     async fn document_text(&self, uri: &Url) -> Option<String> {
-        self.documents.read().await.get(&document_key(uri)).cloned()
+        self.documents.read().await.get(uri).cloned()
     }
 
     /// Store a document's text and publish its diagnostics.
     async fn analyze(&self, uri: Url, text: String) {
-        let key = document_key(&uri);
+        let key = source_label(&uri);
         let diagnostics = compute_diagnostics(&text, &key);
-        self.documents.write().await.insert(key, text);
+        self.documents.write().await.insert(uri.clone(), text);
         self.client
             .publish_diagnostics(uri, diagnostics, None)
             .await;
@@ -103,8 +103,10 @@ impl LanguageServer for GalecLanguageServer {
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        let key = document_key(&params.text_document.uri);
-        self.documents.write().await.remove(&key);
+        self.documents
+            .write()
+            .await
+            .remove(&params.text_document.uri);
         // Clear the closed document's diagnostics from the editor.
         self.client
             .publish_diagnostics(params.text_document.uri, Vec::new(), None)
@@ -117,7 +119,7 @@ impl LanguageServer for GalecLanguageServer {
         let Some(text) = self.document_text(&uri).await else {
             return Ok(None);
         };
-        Ok(navigation::hover(&text, &document_key(&uri), position))
+        Ok(navigation::hover(&text, &source_label(&uri), position))
     }
 
     async fn goto_definition(
@@ -131,19 +133,18 @@ impl LanguageServer for GalecLanguageServer {
         };
         Ok(navigation::goto_definition(
             &text,
-            &document_key(&uri),
+            &source_label(&uri),
             uri,
             position,
         ))
     }
 }
 
-/// Normalize an LSP URL to the document-store key: the decoded filesystem path
-/// for a `file:` URL (so `%20` etc. are decoded), else the raw URL path.
-fn document_key(uri: &Url) -> String {
+/// A human-readable label for parser diagnostics only. Document identity is the URL.
+fn source_label(uri: &Url) -> String {
     uri.to_file_path()
         .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|()| uri.path().to_string())
+        .unwrap_or_else(|()| uri.to_string())
 }
 
 /// Serve the GALEC language server over stdio until the client disconnects.
@@ -216,6 +217,19 @@ mod tests {
                 result.server_info.expect("server info").name,
                 "rumoca-lsp-galec"
             );
+        });
+    }
+
+    #[test]
+    fn identical_paths_in_distinct_documents_are_independent() {
+        drive(|server| async move {
+            let a = Url::parse("mem://one/Nav.alg").expect("uri");
+            let b = Url::parse("mem://two/Nav.alg").expect("uri");
+            server.did_open(open(&a, "block A")).await;
+            server.did_open(open(&b, "block B")).await;
+            assert_eq!(server.document_text(&a).await.as_deref(), Some("block A"));
+            server.did_close(close(a)).await;
+            assert_eq!(server.document_text(&b).await.as_deref(), Some("block B"));
         });
     }
 

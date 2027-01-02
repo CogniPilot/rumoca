@@ -443,7 +443,6 @@ fn lower_lazy_arm<'r>(
     let mut env = Env {
         values: BTreeMap::new(),
         slots: None,
-        definite: BTreeSet::new(),
     };
     for (&id, &input) in captures.iter().zip(inputs) {
         env.values.insert(id, region.load(input, span)?);

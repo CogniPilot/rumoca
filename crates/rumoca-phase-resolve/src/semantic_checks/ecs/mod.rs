@@ -1,11 +1,12 @@
 //! Opt-in simulation interface contracts on resolved Modelica declarations.
-use super::*;
-use std::collections::BTreeMap;
 mod boundaries;
 mod components;
-pub use components::{ComponentSchema, component_schema, signal_type};
 #[cfg(test)]
 mod tests;
+
+use super::*;
+pub use components::{ComponentSchema, component_schema, signal_type};
+use std::collections::BTreeMap;
 
 const INTERFACE: &str = "ER051";
 const CONNECTOR: &str = "ER052";

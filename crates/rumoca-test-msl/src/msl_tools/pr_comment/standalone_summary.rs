@@ -1,12 +1,12 @@
+#[cfg(test)]
+mod tests;
+
 use super::json_u64;
 use crate::msl_tools::band_table::{BandTable, BandTableRunScope, ExitReason};
 use anyhow::Result;
 use rumoca_msl_quality::standalone::{self, Exclusion, StandaloneTargets};
 use rumoca_msl_quality::{BandLabel, ModelStage};
 use serde_json::Value;
-
-#[cfg(test)]
-mod tests;
 
 /// Use a single denominator throughout a report, including baseline deltas.
 /// This projection never changes the stored evidence or its digest.

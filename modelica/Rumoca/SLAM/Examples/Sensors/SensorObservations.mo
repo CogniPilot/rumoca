@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Examples.Sensors;
 // Editable IMU and GPS observation mathematics. Uniform draws are explicit
 // replayable inputs. Camera noise and quantization run in the GPU depth shader.
-model SensorObservations
+model SensorObservations "Generate noisy sensor readings from supplied draws"
   input Real accelTruth[3] = {0.0,0.0,9.81};
   input Real gyroTruth[3] = {0.0,0.0,0.0};
   input Real positionTruth[3] = {0.0,0.0,1.5};
@@ -58,4 +58,9 @@ equation
       gpsCovariance[i,j] = if i == j then 0.01 else 0.0;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Supply a 3 by 2 array of uniform draws for each of <code>accelDraws</code>,
+<code>gyroDraws</code> and <code>gpsDraws</code>. Keep the two draws for each axis together
+when replaying a sample.</p>
+</html>"));
 end SensorObservations;

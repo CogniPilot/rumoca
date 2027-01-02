@@ -38,7 +38,6 @@ impl Context {
                 }
             })
             .or_insert_with(|| Some(value.clone()));
-        self.constant_values_by_def_id.insert(def_id, value);
     }
 
     /// Record each record class's constructor inputs (MLS 3.7 §12.6), for

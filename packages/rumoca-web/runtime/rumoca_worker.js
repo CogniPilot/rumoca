@@ -1,5 +1,6 @@
 import {
     ensureParsedSourceRootCache,
+    clearParsedSourceRootCache,
     normalizeSimulationSolver,
     renderDaeTextWithRuntime,
     renderGalecFilesWithRuntime,
@@ -26,7 +27,7 @@ function hasWorkspaceSources(workspaceSources) {
         return false;
     }
     const trimmed = workspaceSources.trim();
-    return Boolean(trimmed && trimmed !== '{}');
+    return Boolean(trimmed);
 }
 
 function hasSourceRoots(sourceRoots) {
@@ -34,14 +35,30 @@ function hasSourceRoots(sourceRoots) {
         return false;
     }
     const trimmed = sourceRoots.trim();
-    return Boolean(trimmed && trimmed !== '{}');
+    return Boolean(trimmed);
 }
 
+let currentWorkspaceSources = null;
+let currentExplicitRoots = null;
 function syncWorkspaceSources(workspaceSources) {
+    if (!hasWorkspaceSources(workspaceSources) || workspaceSources === currentWorkspaceSources) return;
     if (typeof sync_workspace_sources !== 'function') {
         throw new Error('Workspace-source simulation not available in this WASM build.');
     }
     sync_workspace_sources(workspaceSources);
+    currentWorkspaceSources = workspaceSources;
+}
+
+function syncExplicitSourceRoots(sourceRoots) {
+    if (!hasSourceRoots(sourceRoots) || sourceRoots === currentExplicitRoots) return;
+    const summary = load_source_roots(sourceRoots);
+    currentExplicitRoots = sourceRoots;
+    return summary;
+}
+
+function applyScopedSources(payload) {
+    syncExplicitSourceRoots(payload.sourceRoots);
+    syncWorkspaceSources(payload.workspaceSources);
 }
 
 let init;
@@ -52,6 +69,7 @@ let compile_to_json;
 let compile_with_workspace_sources;
 let sync_workspace_sources;
 let workspace_effective_source_roots;
+let workspace_source_plan;
 let get_source_root_statuses;
 let get_simulation_models;
 let compile_with_source_roots;
@@ -76,6 +94,7 @@ let get_class_info;
 let render_target;
 let render_target_with_workspace_sources;
 let scenario_get_simulation_config;
+let scenario_get_simulation_config_for_path;
 let scenario_set_simulation_preset;
 let scenario_reset_simulation_preset;
 let scenario_get_visualization_config;
@@ -117,6 +136,7 @@ async function loadWasmModule() {
     compile_with_workspace_sources = mod.compile_with_workspace_sources;
     sync_workspace_sources = mod.sync_workspace_sources;
     workspace_effective_source_roots = mod.workspace_effective_source_roots;
+    workspace_source_plan = mod.workspace_source_plan;
     get_source_root_statuses = mod.get_source_root_statuses;
     get_simulation_models = mod.get_simulation_models;
     compile_with_source_roots = mod.compile_with_source_roots;
@@ -141,6 +161,7 @@ async function loadWasmModule() {
     render_target = mod.render_target;
     render_target_with_workspace_sources = mod.render_target_with_workspace_sources;
     scenario_get_simulation_config = mod.scenario_get_simulation_config;
+    scenario_get_simulation_config_for_path = mod.scenario_get_simulation_config_for_path;
     scenario_set_simulation_preset = mod.scenario_set_simulation_preset;
     scenario_reset_simulation_preset = mod.scenario_reset_simulation_preset;
     scenario_get_visualization_config = mod.scenario_get_visualization_config;
@@ -174,6 +195,9 @@ async function loadWasmModule() {
         prepare_gpu_simulation = mod.prepare_gpu_simulation;
     }
     wasmRuntimeModule = {
+        canonical_simulation_solver: mod.canonical_simulation_solver,
+        clear_source_root_cache,
+        simulate_model_with_options: mod.simulate_model_with_options,
         compile: compile_to_json,
         lower_model_to_solve_json,
         merge_parsed_source_roots_binary,
@@ -249,7 +273,14 @@ initialize().then(success => {
     self.postMessage({ ready: true, success });
 });
 
-self.onmessage = async (e) => {
+// All commands that can mutate the singleton compile session are ordered.
+// An async library load must never interleave with a competing focus's roots.
+let requestQueue = Promise.resolve();
+self.onmessage = (event) => {
+    requestQueue = requestQueue.then(() => handleMessage(event), () => handleMessage(event));
+};
+
+async function handleMessage(e) {
     const { id, action, source, modelName, line, character, daeJson, tEnd, dt } = e.data;
 
     if (!initialized) {
@@ -272,9 +303,7 @@ self.onmessage = async (e) => {
         switch (action) {
             case 'languageCommand': {
                 const payload = e.data.payload || {};
-                if (typeof sync_workspace_sources === 'function' && typeof payload.workspaceSources === 'string') {
-                    sync_workspace_sources(payload.workspaceSources);
-                }
+                applyScopedSources(payload);
                 switch (command) {
                     case 'rumoca.language.getSourceRootDocumentCount':
                         result = get_source_root_document_count();
@@ -346,11 +375,12 @@ self.onmessage = async (e) => {
                         result = get_simulation_models(payload.source || '', payload.defaultModel || '');
                         break;
                     case 'rumoca.scenario.getSimulationConfig':
-                        result = scenario_get_simulation_config(
-                            jsonArg(payload.workspaceSources),
-                            payload.model || '',
-                            jsonArg(payload.fallback),
-                        );
+                        result = payload.path
+                            ? scenario_get_simulation_config_for_path(
+                                jsonArg(payload.workspaceSources), payload.path,
+                                payload.model || '', jsonArg(payload.fallback))
+                            : scenario_get_simulation_config(
+                                jsonArg(payload.workspaceSources), payload.model || '', jsonArg(payload.fallback));
                         break;
                     case 'rumoca.scenario.setSimulationPreset':
                         result = scenario_set_simulation_preset(
@@ -434,15 +464,20 @@ self.onmessage = async (e) => {
                         if (!simulate_model) {
                             throw new Error('Simulation not available in this WASM build. Rebuild with rumoca-sim (bdf feature enabled).');
                         }
-                        if (typeof payload.sourceRoots === 'string' && payload.sourceRoots.trim() && payload.sourceRoots.trim() !== '{}') {
-                            load_source_roots(payload.sourceRoots);
+                        if (hasSourceRoots(payload.sourceRoots)) {
+                            syncExplicitSourceRoots(payload.sourceRoots);
                         }
                         {
-                            const solver = normalizeSimulationSolver(payload.solver);
+                            const solver = normalizeSimulationSolver(payload.solver, wasmRuntimeModule);
+                            for (const [name, value] of [['dt', payload.dt], ['tEnd', payload.tEnd]]) {
+                                if (value != null && (!Number.isFinite(value) || value < 0)) {
+                                    throw new Error(`Invalid simulation ${name}`);
+                                }
+                            }
                             const useWorkspaceSources = hasWorkspaceSources(payload.workspaceSources);
-                            const parameterOverrides = payload.parameterOverrides && typeof payload.parameterOverrides === 'object'
-                                ? payload.parameterOverrides
-                                : {};
+                            // The binding accepts either a JSON object string or a structured
+                            // object. Preserve malformed input for the Rust decoder to reject.
+                            const parameterOverrides = payload.parameterOverrides ?? {};
                             // The scenario's authored atol/rtol; unset ones are left out.
                             const tolerances = simulationTolerances({ atol: payload.atol, rtol: payload.rtol });
                             if (useWorkspaceSources && solver === 'bdf') {
@@ -452,8 +487,8 @@ self.onmessage = async (e) => {
                                     pkgBase: './',
                                     source: payload.source || '',
                                     modelName: payload.modelName || 'Model',
-                                    tEnd: payload.tEnd || 1.0,
-                                    dt: payload.dt || 0,
+                                    tEnd: payload.tEnd ?? 1.0,
+                                    dt: payload.dt ?? 0,
                                     solver,
                                     sourceRootCacheUrl: payload.sourceRootCacheUrl || '',
                                     parameterOverrides,
@@ -468,7 +503,7 @@ self.onmessage = async (e) => {
                                         payload.source || '',
                                         payload.modelName || 'Model',
                                         payload.workspaceSources,
-                                        JSON.stringify({ t_end: payload.tEnd || 1.0, dt: payload.dt || 0, solver, ...tolerances }),
+                                        JSON.stringify({ t_end: payload.tEnd ?? 1.0, dt: payload.dt ?? 0, solver, ...tolerances }),
                                         jsonArg(parameterOverrides, '{}'),
                                     );
                                 } else {
@@ -479,8 +514,8 @@ self.onmessage = async (e) => {
                                         payload.source || '',
                                         payload.modelName || 'Model',
                                         payload.workspaceSources,
-                                        payload.tEnd || 1.0,
-                                        payload.dt || 0,
+                                        payload.tEnd ?? 1.0,
+                                        payload.dt ?? 0,
                                         solver,
                                         jsonArg(parameterOverrides, '{}'),
                                     );
@@ -491,8 +526,8 @@ self.onmessage = async (e) => {
                                     pkgBase: './',
                                     source: payload.source || '',
                                     modelName: payload.modelName || 'Model',
-                                    tEnd: payload.tEnd || 1.0,
-                                    dt: payload.dt || 0,
+                                    tEnd: payload.tEnd ?? 1.0,
+                                    dt: payload.dt ?? 0,
                                     solver,
                                     sourceRootCacheUrl: payload.sourceRootCacheUrl || '',
                                     parameterOverrides,
@@ -500,13 +535,14 @@ self.onmessage = async (e) => {
                                 }));
                             }
                         }
+                        if (hasWorkspaceSources(payload.workspaceSources)) currentWorkspaceSources = payload.workspaceSources;
                         break;
                     case 'rumoca.model.parameterMetadata':
                         if (hasSourceRoots(payload.sourceRoots)) {
                             if (typeof load_source_roots !== 'function') {
                                 throw new Error('Source-root parameter metadata is not available in this WASM build.');
                             }
-                            load_source_roots(payload.sourceRoots);
+                            syncExplicitSourceRoots(payload.sourceRoots);
                         }
                         if (hasWorkspaceSources(payload.workspaceSources)) {
                             if (typeof model_parameter_metadata_with_workspace_sources !== 'function') {
@@ -535,6 +571,7 @@ self.onmessage = async (e) => {
                                 payload.modelName || 'Model',
                             );
                         }
+                        if (hasWorkspaceSources(payload.workspaceSources)) currentWorkspaceSources = payload.workspaceSources;
                         break;
                     case 'rumoca.scenario.renderDaeText':
                         result = await renderDaeTextWithRuntime({
@@ -575,14 +612,17 @@ self.onmessage = async (e) => {
                         result = get_builtin_targets();
                         break;
                     case 'rumoca.workspace.compile':
+                        applyScopedSources(payload);
                         result = compile_to_json(payload.source || '', payload.modelName || 'Model');
                         break;
                     case 'rumoca.workspace.compileWithWorkspaceSources':
+                        syncExplicitSourceRoots(payload.sourceRoots);
                         result = compile_with_workspace_sources(
                             payload.source || '',
                             payload.modelName || 'Model',
                             payload.workspaceSources || '{}',
                         );
+                        currentWorkspaceSources = payload.workspaceSources || '{}';
                         break;
                     case 'rumoca.workspace.compileWithSourceRoots':
                         result = compile_with_source_roots(
@@ -590,12 +630,18 @@ self.onmessage = async (e) => {
                             payload.modelName || 'Model',
                             payload.sourceRoots || '{}',
                         );
+                        currentExplicitRoots = payload.sourceRoots || '{}';
                         break;
                     case 'rumoca.workspace.loadSourceRoots':
                         result = load_source_roots(payload.sourceRoots || '{}');
+                        currentExplicitRoots = payload.sourceRoots || '{}';
                         break;
                     case 'rumoca.workspace.getSourceRootStatuses':
                         result = get_source_root_statuses();
+                        break;
+                    case 'rumoca.workspace.sourcePlan':
+                        if (typeof workspace_source_plan !== 'function') throw new Error('Workspace source plan missing in WASM build');
+                        result = workspace_source_plan(payload.workspaceSources || '{}', payload.focusPath || '');
                         break;
                     case 'rumoca.workspace.effectiveSourceRoots':
                         if (typeof workspace_effective_source_roots !== 'function') {
@@ -613,7 +659,9 @@ self.onmessage = async (e) => {
                         result = merge_parsed_source_roots_binary(payload.bytes || new Uint8Array());
                         break;
                     case 'rumoca.workspace.clearSourceRootCache':
-                        clear_source_root_cache();
+                        clearParsedSourceRootCache(wasmRuntimeModule);
+                        currentExplicitRoots = null;
+                        currentWorkspaceSources = null;
                         result = 'OK';
                         break;
                     case 'rumoca.workspace.renderTarget':
@@ -626,6 +674,7 @@ self.onmessage = async (e) => {
                         );
                         break;
                     case 'rumoca.workspace.renderTargetWithWorkspaceSources':
+                        syncExplicitSourceRoots(payload.sourceRoots);
                         // Compiles in the session and renders from the in-memory
                         // result: Flat targets need the flat model, and no DAE
                         // round-trips through JavaScript numbers.
@@ -637,6 +686,7 @@ self.onmessage = async (e) => {
                             payload.manifest || '',
                             payload.templates || '{}',
                         );
+                        currentWorkspaceSources = payload.workspaceSources || '{}';
                         break;
                     case 'rumoca.workspace.renderGalec':
                         // GALEC codegen ('galec' / 'galec-production' /
@@ -680,6 +730,10 @@ self.onmessage = async (e) => {
         self.postMessage({ id, success: true, result });
     } catch (e) {
         activeRequestId = null;
+        // Some failed compile routes may have synchronized inputs before
+        // refusing the model. The next exact request must reapply its sets.
+        currentExplicitRoots = null;
+        currentWorkspaceSources = null;
         self.postMessage({ id, error: e.message || String(e) });
     }
-};
+}

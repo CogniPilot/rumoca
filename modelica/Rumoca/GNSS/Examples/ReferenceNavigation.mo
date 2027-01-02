@@ -805,4 +805,9 @@ package ReferenceNavigation "Archived GPS LNAV data for 2025-01-01T12:00:00 GPS 
       groupDelay=9.313225746155e-10,
       healthy=true)
   };
+  annotation(Documentation(info="<html>
+<p>The records refer to 1 January 2025 at noon on the GPS time scale. Use the supplied week
+and seconds of week together with the data. This historical snapshot accompanies
+<a href=\"modelica://Rumoca.GNSS.Examples.ReferenceReceiver\">ReferenceReceiver</a>.</p>
+</html>"));
 end ReferenceNavigation;

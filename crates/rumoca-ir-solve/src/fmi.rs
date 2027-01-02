@@ -175,6 +175,16 @@ pub enum FmiComponentError {
         attribute: &'static str,
         span: Span,
     },
+    #[error(
+        "FMI state `{name}` scalar {scalar} nominal {declared} differs from Solve nominal {solver}"
+    )]
+    NominalMismatch {
+        name: String,
+        scalar: usize,
+        declared: f64,
+        solver: f64,
+        span: Span,
+    },
     #[error("FMI variable `{name}` has duplicate source identity")]
     DuplicateName { name: String, span: Span },
     #[error("FMI variable `{name}` does not match its Solve declaration or storage role")]
@@ -203,6 +213,7 @@ impl FmiComponentError {
             Self::ScalarCount { span, .. }
             | Self::InputDefault { span, .. }
             | Self::NonFiniteAttribute { span, .. }
+            | Self::NominalMismatch { span, .. }
             | Self::DuplicateName { span, .. }
             | Self::StorageTypeMismatch { span, .. }
             | Self::NonAddressableStorage { span, .. }
@@ -501,6 +512,41 @@ impl FmiMetadata {
     }
 }
 
+/// Prove the FMI declaration's nominal and the executable coordinate's
+/// nominal describe the same state, once at component construction. Starts
+/// do not enter this relation (they can be larger than the nominal).
+fn check_state_nominals(
+    model: &SolveModel,
+    metadata: &FmiMetadata,
+) -> Result<(), FmiComponentError> {
+    for &index in metadata.state_variable_indices() {
+        let state = &metadata.variables()[index];
+        let storage = state.storage().expect("checked state storage");
+        for scalar in 0..storage.scalar_count() {
+            let declared = state
+                .nominal()
+                .and_then(|source| source.value(scalar))
+                .unwrap_or(1.0);
+            let solver = model.solver_variable_nominal(storage.base() + scalar);
+            if declared != solver {
+                return Err(FmiComponentError::NominalMismatch {
+                    name: state.name().to_owned(),
+                    scalar,
+                    declared,
+                    solver,
+                    span: state.declaration().unwrap_or(Span::DUMMY),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Semantic accepted-step work shared by the component and its C profile.
+fn needs_completed_integrator_step(problem: &SolveProblem) -> bool {
+    crate::solve_event_class(problem).is_some()
+}
+
 /// One checked FMI component: the metadata above bound to the exact executable
 /// kernel it describes.
 ///
@@ -542,6 +588,7 @@ impl FmiComponent {
     ) -> Result<Self, FmiComponentError> {
         let mut model = checked.into_model();
         let mut metadata = checked_metadata(&model.problem, inputs)?;
+        check_state_nominals(&model, &metadata)?;
         metadata.publication_defaults_complete =
             input_defaults::check_model_defaults(&model, &metadata)?;
         metadata.articulated_reductions = articulated_bindings::derive(&model, &metadata);
@@ -650,7 +697,7 @@ impl FmiComponent {
     /// implemented here.
     #[must_use]
     pub fn needs_completed_integrator_step(&self) -> bool {
-        crate::solve_event_class(self.problem()).is_some()
+        needs_completed_integrator_step(self.problem())
     }
 
     #[must_use]

@@ -712,7 +712,6 @@ fn lower_function<'p>(
     let mut env = Env {
         values: BTreeMap::new(),
         slots: Some(slots),
-        definite: BTreeSet::new(),
     };
     let clear = builder.constant(SolveValue::boolean(false), span)?;
     for &status in &scope.scope.status {

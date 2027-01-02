@@ -964,3 +964,42 @@ fn enumerations_of_different_types_are_a_type_error_not_false() {
         }
     }
 }
+
+#[test]
+fn scalar_and_elementwise_power_produce_real_without_narrowing() {
+    let ctx = EvalContext::new();
+    for op in [OpBinary::Exp, OpBinary::ExpElem] {
+        for (base, exponent, expected) in [
+            (make_int(2), 3, 8.0),
+            (make_int(2), 63, 9223372036854775808.0),
+            (make_real(-1.0), 9007199254740993, -1.0),
+            (make_real(-1.0), i64::MIN, 1.0),
+            (make_real(1.0000000001), 4294967296, 1.536484114185275),
+            (make_real(1.0000000001), -4294967296, 0.6508365337185683),
+        ] {
+            let expr = Expression::Binary {
+                op: op.clone(),
+                lhs: Box::new(base),
+                rhs: Box::new(make_int(exponent)),
+                span: test_span(),
+            };
+            let Value::Real(actual) = eval_expr(&expr, &ctx).unwrap() else {
+                panic!("MLS scalar exponentiation must return Real");
+            };
+            assert!(
+                (actual - expected).abs() <= expected.abs() * 1e-9,
+                "{actual} != {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn omitted_tuple_coordinate_is_not_a_numeric_value() {
+    let span = test_span();
+    let expression = Expression::Empty { span };
+    assert!(matches!(
+        eval_expr(&expression, &EvalContext::new()),
+        Err(EvalError::UnsupportedExpression { span: actual, .. }) if actual == span
+    ));
+}

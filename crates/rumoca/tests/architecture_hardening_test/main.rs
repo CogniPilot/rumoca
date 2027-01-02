@@ -10,6 +10,7 @@ mod env_var_registry;
 mod fmi_component_boundary;
 mod fmi_me_boundary;
 mod instantiate_value_fabrication;
+mod ownership_inventory;
 mod parser_contract;
 mod parser_ownership;
 mod phase_diagnostics;
@@ -23,6 +24,7 @@ mod solve_plan_port;
 mod solver_backend_boundary;
 mod source_comment_hygiene;
 mod string_hashing;
+mod syntax_policy;
 mod test_target_reachability;
 mod totality_debt;
 mod xtask_leaf_dependencies;
@@ -1676,31 +1678,7 @@ classification"
 
 #[test]
 fn test_no_new_cross_crate_public_exports() {
-    let root = workspace_root();
-    let mut rs_files = Vec::new();
-    collect_rs_files(&root.join("crates"), &mut rs_files);
-
-    let mut actual = BTreeSet::new();
-    for path in rs_files {
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let rel = path.strip_prefix(&root).unwrap_or(&path);
-        if !is_non_facade_crate_file(rel) {
-            continue;
-        }
-        let rel_display = normalized_rel_path(rel);
-        let cross_crate_aliases = content
-            .lines()
-            .filter_map(cross_crate_alias)
-            .collect::<BTreeSet<_>>();
-        for line in content.lines() {
-            if let Some(statement) = cross_crate_public_export_statement(line, &cross_crate_aliases)
-            {
-                actual.insert(format!("{rel_display}|{statement}"));
-            }
-        }
-    }
+    let actual = &ownership_inventory::workspace().exports;
 
     let allowed: BTreeSet<String> = ALLOWED_CROSS_CRATE_PUBLIC_EXPORTS
         .iter()
@@ -1708,7 +1686,7 @@ fn test_no_new_cross_crate_public_exports() {
         .collect();
 
     let unexpected: Vec<String> = actual.difference(&allowed).cloned().collect();
-    let stale_allowlist: Vec<String> = allowed.difference(&actual).cloned().collect();
+    let stale_allowlist: Vec<String> = allowed.difference(actual).cloned().collect();
 
     assert!(
         unexpected.is_empty(),
@@ -1926,18 +1904,7 @@ fn test_ir_crates_have_no_public_hashmap_or_hashset_fields() {
     // SPEC_0021: public IR/DAE struct fields must use IndexMap/IndexSet, not
     // HashMap/HashSet, so that serialised payloads are deterministically ordered.
     // Method parameters and return types are permitted to use std collections.
-    let root = workspace_root();
-    let mut offenders = Vec::new();
-
-    for path in collect_ir_crate_rs_files(&root) {
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        offenders.extend(content.lines().enumerate().filter_map(|(line_idx, line)| {
-            public_hash_collection_field_location(&path, line_idx, line)
-        }));
-    }
-
+    let offenders = &ownership_inventory::workspace().unordered;
     assert!(
         offenders.is_empty(),
         "found public HashMap/HashSet fields in rumoca-ir-* crates (SPEC_0021 violation). \

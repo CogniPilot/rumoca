@@ -1,11 +1,3 @@
-use super::context_import_shadowing::{
-    EffectiveExpressionContext, imports_without_shadowed_aliases,
-    qualify_expression_with_effective_imports,
-};
-use super::enum_dimensions::{enum_type_dimension, infer_enum_range_dimensions};
-use super::function_overrides_and_dims::*;
-use super::*;
-
 mod alias_lookup;
 mod array_dimensions;
 mod class_instance;
@@ -16,6 +8,14 @@ mod numeric_params;
 mod param_binding;
 mod parameter_lookup;
 mod qualification;
+
+use super::context_import_shadowing::{
+    EffectiveExpressionContext, imports_without_shadowed_aliases,
+    qualify_expression_with_effective_imports,
+};
+use super::enum_dimensions::{enum_type_dimension, infer_enum_range_dimensions};
+use super::function_overrides_and_dims::*;
+use super::*;
 
 pub(crate) use alias_lookup::*;
 pub(crate) use class_instance::*;

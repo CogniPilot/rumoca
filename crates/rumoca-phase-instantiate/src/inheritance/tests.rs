@@ -65,6 +65,8 @@ fn make_token(text: &str) -> rumoca_core::Token {
 /// Create a Name for testing.
 fn make_name(text: &str) -> rumoca_ir_ast::Name {
     rumoca_ir_ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: rumoca_core::split_path_with_indices(text)
             .into_iter()
             .map(make_token)
@@ -75,6 +77,8 @@ fn make_name(text: &str) -> rumoca_ir_ast::Name {
 
 fn make_resolved_name(text: &str, def_id: DefId) -> rumoca_ir_ast::Name {
     rumoca_ir_ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: rumoca_core::split_path_with_indices(text)
             .into_iter()
             .map(make_token)
@@ -641,6 +645,8 @@ fn test_class_redeclaration_default_constraint_uses_declared_base() {
         def_id: Some(DefId::new(2)),
         extends: vec![ast::Extend {
             base_name: rumoca_ir_ast::Name {
+                resolved_path: Vec::new(),
+                absolute: false,
                 name: vec![make_token("PartialPhaseSystem")],
                 def_id: Some(DefId::new(1)),
             },
@@ -655,6 +661,8 @@ fn test_class_redeclaration_default_constraint_uses_declared_base() {
         is_replaceable: true,
         extends: vec![ast::Extend {
             base_name: rumoca_ir_ast::Name {
+                resolved_path: Vec::new(),
+                absolute: false,
                 name: vec![make_token("PartialPhaseSystem")],
                 def_id: Some(DefId::new(1)),
             },
@@ -1184,11 +1192,23 @@ fn test_is_effectively_primitive_transitive_enumeration_chain() {
         name: make_token("Logic"),
         ..Default::default()
     };
-    logic.enum_literals.push(ast::EnumLiteral {
+    logic
+        .enumeration
+        .get_or_insert_with(|| ast::EnumDefinition::Explicit(Vec::new()));
+    let Some(ast::EnumDefinition::Explicit(literals)) = &mut logic.enumeration else {
+        unreachable!()
+    };
+    literals.push(ast::EnumLiteral {
         ident: make_token("U"),
         description: vec![],
     });
-    logic.enum_literals.push(ast::EnumLiteral {
+    logic
+        .enumeration
+        .get_or_insert_with(|| ast::EnumDefinition::Explicit(Vec::new()));
+    let Some(ast::EnumDefinition::Explicit(literals)) = &mut logic.enumeration else {
+        unreachable!()
+    };
+    literals.push(ast::EnumLiteral {
         ident: make_token("X"),
         description: vec![],
     });

@@ -66,4 +66,14 @@ algorithm
     saveMesh(artifactPath,mesh);
     Cache.sign(artifactPath,artifactPath+".sha256",digest);
   end if;
+  annotation(Documentation(info="<html>
+<p>Supply a closed ASCII STL surface and a surrounding box in metres. Set
+<code>metresPerUnit = 0.001</code> for vertex coordinates in millimetres. The scale
+applies to the surface coordinates. Specify box limits and layer thickness directly in
+metres.</p>
+<p>Inspect <code>cacheHit</code> and <code>artifactPath</code> alongside the returned
+mesh. Set <code>cacheDirectory</code> to an empty string to disable reuse. For a known
+number of separate solid shells set <code>expectedBodyComponents</code> to that count.
+Zero skips the shell-count check.</p>
+</html>"));
 end buildSTL;

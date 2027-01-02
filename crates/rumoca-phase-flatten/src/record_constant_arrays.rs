@@ -37,7 +37,7 @@ pub(crate) fn component_type_may_be_enumeration(
     // A short type definition `type T = E` extends exactly one class; the
     // chain is acyclic after Resolve, and the class count bounds it.
     for _ in 0..=class_index.def_ids().count() {
-        if !class.enum_literals.is_empty() {
+        if class.is_enumeration() {
             return true;
         }
         let [extend] = class.extends.as_slice() else {

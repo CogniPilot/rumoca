@@ -1,4 +1,4 @@
-//! Construction proof that no read observes an unassigned local.
+//! Construction proof that no read observes an unassigned local or Startup slot.
 //!
 //! The GALEC interpreter faults on reading a local (or returning a function
 //! output) that was never assigned, and a checked package does not prove that
@@ -180,7 +180,9 @@ pub(super) fn require_defined_reads(
     scope: &MethodScope<'_>,
     statements: &[Spanned<Statement>],
 ) -> Result<(), AlgorithmBlockLowerError> {
-    // Method locals start unassigned.
+    // Solver storage availability is not a GALEC initialization fact.
+    // Startup's inputs and tunables are supplied by the host. Other methods
+    // follow the checked Startup exit contract. Locals start unassigned.
     prove(scope, statements, |_| false).map(|_| ())
 }
 
@@ -220,6 +222,13 @@ fn prove(
         guards: Vec::new(),
         loops: Vec::new(),
     };
+    if scope.method == Method::Startup {
+        for (index, variable) in scope.scope.block.iter().enumerate() {
+            if variable.startup_input() {
+                proof.defs.always.insert(VarId::Block(index));
+            }
+        }
+    }
     for index in 0..scope.locals.len() {
         if starts_defined(index) {
             proof.defs.always.insert(VarId::Local(index));
@@ -353,12 +362,22 @@ impl Proof<'_, '_> {
     ) -> Result<(), AlgorithmBlockLowerError> {
         let depth = self.guards.len();
         let mut arms = Vec::new();
+        let mut exhaustive = false;
         // A value set inside an arm holds only on that arm's path.
         let values = self.defs.values.clone();
         for branch in &if_statement.branches {
             let Condition::Expression(condition) = &branch.condition else {
                 return Err(unsupported("signal check", branch.span));
             };
+            if let Expression::Bool(taken) = condition {
+                if *taken {
+                    self.statements(&branch.body)?;
+                    arms.push(self.guards.clone());
+                    exhaustive = true;
+                    break;
+                }
+                continue;
+            }
             self.expression(condition, span)?;
             let (guard, reads) = self.value_of(condition);
             self.defs
@@ -377,7 +396,7 @@ impl Proof<'_, '_> {
             // changed its operands) was false.
             self.guards[at].1 = false;
         }
-        if let Some(body) = &if_statement.else_body {
+        if !exhaustive && let Some(body) = &if_statement.else_body {
             self.statements(body)?;
             self.defs
                 .values
@@ -385,7 +404,7 @@ impl Proof<'_, '_> {
             arms.push(self.guards.clone());
         }
         self.guards.truncate(depth);
-        if if_statement.else_body.is_some() {
+        if exhaustive || if_statement.else_body.is_some() {
             let guards = self.guards.clone();
             // Exactly one arm ran to its end: whatever each arm leaves
             // defined is defined after the chain.
@@ -723,7 +742,9 @@ impl Proof<'_, '_> {
             if part.name.lexeme() != iterator || !part.subscripts.is_empty() {
                 return None;
             }
-            if (*start, *stop, *step) != (1, i64::from(extent), 1) {
+            if (*start, *stop, *step) != (1, i64::from(extent), 1)
+                && (*start, *stop, *step) != (i64::from(extent), 1, -1)
+            {
                 return None;
             }
         }
@@ -735,15 +756,40 @@ impl Proof<'_, '_> {
         expression: &Expression,
         span: Span,
     ) -> Result<(), AlgorithmBlockLowerError> {
+        if let Expression::If(select) = expression {
+            let depth = self.guards.len();
+            for (test, value) in &select.branches {
+                if let Expression::Bool(taken) = test {
+                    if *taken {
+                        self.expression(value, span)?;
+                        self.guards.truncate(depth);
+                        return Ok(());
+                    }
+                    continue;
+                }
+                self.expression(test, span)?;
+                let (guard, _) = self.value_of(test);
+                self.guards.push((guard.clone(), true));
+                self.expression(value, span)?;
+                self.guards.pop();
+                self.guards.push((guard, false));
+            }
+            self.expression(&select.else_value, span)?;
+            self.guards.truncate(depth);
+            return Ok(());
+        }
         let mut reads = BTreeSet::new();
         expression_reads(self.scope, expression, &mut reads);
         for id in reads {
-            let local = matches!(id, VarId::Local(_));
-            if local
-                && !self.defs.defined(id, &self.guards)
-                && !self.elements_defined(id, expression)
-            {
-                return Err(unsupported("read of a possibly unassigned local", span));
+            let subject = match id {
+                VarId::Local(_) => "read of a possibly unassigned local",
+                VarId::Block(_) if self.scope.method == Method::Startup => {
+                    "read of block state before assignment in Startup"
+                }
+                VarId::Loop(_) | VarId::Block(_) => continue,
+            };
+            if !self.defs.defined(id, &self.guards) && !self.elements_defined(id, expression) {
+                return Err(unsupported(subject, span));
             }
         }
         Ok(())

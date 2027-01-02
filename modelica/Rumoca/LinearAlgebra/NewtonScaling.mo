@@ -503,4 +503,12 @@ public
   algorithm
     accepted := T.finite(before) and after <= T.eliminate(1.0,fraction,alpha)*before;
   end sufficientDecrease;
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.LinearAlgebra.NewtonScaling.residualNorm\">residualNorm</a>
+to measure the largest scaled residual and check its validity. Row scales describe
+residual units, while coordinate scales describe changes in the unknowns.
+<a href=\"modelica://Rumoca.LinearAlgebra.NewtonScaling.effective\">effective</a> falls
+back to one for a nonpositive or nonfinite scale.</p>
+</html>"));
 end NewtonScaling;

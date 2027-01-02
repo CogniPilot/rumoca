@@ -35,6 +35,8 @@
 {%- else -%}{{ fail("unsupported-feature:scalar.compare." ~ operator) }}
 {%- endif -%}
 {%- endmacro %}
+{#- An owner can survive without a call. Only emitted calls need a lane frame. -#}
+{%- set lane_frame = namespace(used=false) %}
 {%- macro scalar_op(op, y="batch_y", out="batch_out", factor_worker=none) %}
 {#- Parameter bindings publish stores directly to batch_p. The general
     passed-input proof assumes those stores commit after the program. #}
@@ -251,6 +253,7 @@
         // assertion predicate that holds and 0.0 per one that failed.
         RmcModelAssertionContext __context = { NULL, {{ op.owner }}, 0, {{ "__result" if observe else "NULL" }}, NULL };
         const RmcAssertionObserver __observer = {% if factor_worker %}{ &__context, false, {{ factor_worker }} }{% else %}RMC_MODEL_OBSERVER(&__context){% endif %};
+{%- set lane_frame.used = true %}
         RMC_TYPED_LANE_FRAME({{ "lane_index" if factor_worker else "RUMOCA_LANE_INDEX" }})
         const int __status = {{ entry.symbol }}{{ "_typed" if integer_inputs else "" }}(__inputs, {% if integer_inputs %}__typed_inputs, {% endif %}__result, &__observer RMC_TYPED_LANE_ROOT);
         const bool __failed = __status != 0{% if observe %} && __status != 2{% endif %};
@@ -366,7 +369,7 @@ typedef unsigned int uint32_t;
 };
 {%- endfor %}
 {%- set has_functions = typed_pure_calls is defined and typed_pure_calls.owners | length > 0 %}
-{% set printed_body %}
+{%- macro lane_prelude(uses_frame) %}
 {%- if lane_functions.real_bits == 32 %}
 #define RMC_FMI_CALL_REAL_BITS 32
 {%- endif %}
@@ -392,19 +395,23 @@ typedef struct ModelInstance { bool assertion_failed; } ModelInstance;
 // kernel. The calling scope supplies the arguments, results, and status.
 #define {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES ((size_t){{ lane_workspace.call_frame_bytes }})
 __device__ unsigned char *{{ lane_name }}_typed_workspace;
+{%- if uses_frame %}
 typedef struct { unsigned char *rmc_workspace; } RmcTypedLane;
 static __device__ RmcTypedLane rmc_typed_lane(size_t lane_index)
 {
     RmcTypedLane lane = { {{ lane_name }}_typed_workspace + lane_index * {{ lane_name | upper }}_TYPED_WORKSPACE_BYTES };
     return lane;
 }
+{%- endif %}
 extern "C" __global__ void {{ lane_name }}_typed_workspace_attach(void *base)
 {
     {{ lane_name }}_typed_workspace = (unsigned char *)base;
 }
 #define RMC_TYPED_WORKSPACE_OFFSET 0
+{%- if uses_frame %}
 #define RMC_TYPED_LANE_FRAME(index) const RmcTypedLane __typed_lane = rmc_typed_lane(index); (void)__typed_lane;
 #define RMC_TYPED_LANE_ROOT RMC_TYPED_ROOT((&__typed_lane))
+{%- endif %}
 {{ typed_function_prototypes(typed_pure_calls, device=true) }}
 {{ device_assertions(device=true) }}
 {{ typed_functions(typed_pure_calls, device=true, workspace=true) }}
@@ -452,6 +459,8 @@ void {{ lane_name }}_map_{{ map.family }}_batch(
 }
 {%- endfor %}
 {%- endif %}
+{%- endmacro %}
+{% set printed_body %}
 #ifndef RMC_TYPED_LANE_ROOT
 #define RMC_TYPED_LANE_FRAME(index)
 #define RMC_TYPED_LANE_ROOT
@@ -1986,4 +1995,6 @@ extern "C" __global__ void {{ name }}_delay_commit_batch(
 // node {{ loop.index0 }}: ScalarPrograms programs={{ node.ScalarPrograms.programs | length }}
 {%- endif %}
 {%- endfor %}
-{%- endset %}{{ real_extremum_prelude("cuda") }}{{ printed_body }}
+{%- endset %}
+{%- set prelude = lane_prelude(lane_frame.used) -%}
+{{ real_extremum_prelude("cuda") }}{{ prelude }}{{ printed_body }}

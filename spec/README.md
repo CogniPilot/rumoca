@@ -1,7 +1,14 @@
 # Rumoca Specification Index
 
-Contributor-facing workflow commands referenced by the active specs are standardized through the
-`rum` developer CLI. The main groups are:
+Read the status before using a spec in review.
+[Specification guidelines](SPEC_0000_SPEC_GUIDELINES.md#statuses) distinguish
+accepted rules from work in progress. `PROPOSED` awaits a vote and `DRAFT`
+may describe features that do not exist yet. A `REFERENCE` catalog supplies
+details for the parent rules that cite it. Its status does not promote a
+draft parent to `ACCEPTED`.
+
+From the repository root, use the [Cargo alias](../.cargo/config.toml)
+for developer commands.
 
 - `cargo xtask verify ...`
 - `cargo xtask coverage ...`
@@ -67,11 +74,15 @@ classes and element-kind splits), and TRP-042 (the capability profile keyed to
 its rows). Annexes add no rules of their own; edit the parent when the
 requirement itself changes.
 
+Stable row disambiguation: the former second SOLVE-C114 (contiguous call span)
+is SOLVE-C114a; the former second SOLVE-C118 (host local-byte requirement) is
+SOLVE-C118a. The former second ME-LSW-003 (opaque direct assembly) is
+ME-LSW-003q; the former second ME-LSW-003e (fixed-core heap globals) is
+ME-LSW-003g. Existing unique references to the primary rows retain their meanings.
+
 ## Deferred Specifications
 
-Deferred specs are non-active future-work proposals. They do not gate reviews or
-CI, but remain worth preserving because the design direction is likely to be
-useful after the 0.9 stabilization work.
+Deferred proposals are retained for context and do not gate reviews or CI.
 
 | Spec | Title | Domain | Lines | Status |
 |------|-------|--------|-------|--------|

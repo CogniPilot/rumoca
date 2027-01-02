@@ -1,10 +1,11 @@
+#[cfg(test)]
+mod declared_writers_tests;
+mod extends_modifications;
+
 use super::*;
 use crate::pipeline::DeclaredType;
 use rumoca_eval_flat::constant::DeclaredScalar;
 
-#[cfg(test)]
-mod declared_writers_tests;
-mod extends_modifications;
 pub(crate) use extends_modifications::*;
 
 pub(super) fn resolve_constants_from_tree(
@@ -199,10 +200,10 @@ pub(super) fn inject_class_import_enum_aliases(
         let Some(enum_class) = class_index.get_by_qualified_name(&target_path) else {
             continue;
         };
-        if enum_class.enum_literals.is_empty() {
+        if enum_class.enum_literals().is_empty() {
             continue;
         }
-        for literal in &enum_class.enum_literals {
+        for literal in enum_class.enum_literals() {
             let lit = literal.ident.text.as_ref();
             let key = format!("{scope}.{}.{}", alias.text, lit);
             let value = format!("{target_path}.{lit}");

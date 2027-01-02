@@ -115,4 +115,9 @@ package TrainingView "Environment and motion cues for fleets of independent trai
   equation
     value=reward+.94*future;
   end DecisionReturn;
+  annotation(Documentation(info="<html>
+<p><code>SwellLayout</code> uses 12 divisions and 13 vertices per side. Focusing a lane
+changes its display radius from the lane half width to 12 while retaining the same lattice
+resolution.</p>
+</html>"));
 end TrainingView;

@@ -17,6 +17,12 @@ package Audio "Sound driven by committed simulation observations"
     parameter Real cabinCutoff(unit="Hz", min=0)=0 "Interior low-pass frequency, zero disables";
     parameter String cabinOpen="" "Observation in 0..1 for canopy or door opening";
     parameter Real bandpass(unit="Hz",min=0)=0 "Filter centre frequency, zero for full range";
+    annotation(Documentation(info="<html>
+<p>Each row of <code>curve</code> gives absolute drive, playback rate and linear gain. The
+default mode follows the drive continuously. Choose <code>once</code> for an increasing event
+counter or timestamp. Distances are in metres, attack time in seconds and filter frequencies
+in hertz.</p>
+</html>"));
   end Emitter;
 
   model CueGate "Interpret an emitter's committed observation and its optional guards"
@@ -31,6 +37,11 @@ package Audio "Sound driven by committed simulation observations"
       (if noEvent(reading > 0) then max(1, noEvent(floor(reading))) else 0) else reading;
     audible = if noEvent(enabled > 0 and gateOpen > 0 and muteAfter < 0 and
       (once <= 0 or reading >= 0) and (rising <= 0 or trigger > 0)) then 1 else 0;
+    annotation(Documentation(info="<html>
+<p>A positive enable and gate and a negative mute timestamp are required for audibility. The
+drive magnitude is absolute, but event tests use the signed reading. For a rising cue, a
+reading of 0.5 gives trigger 1 and a negative reading gives trigger 0.</p>
+</html>"));
   end CueGate;
 
   model CueCurve "Interpolate the two rows bracketing the absolute drive, including a single-row cue"
@@ -42,6 +53,11 @@ package Audio "Sound driven by committed simulation observations"
     fraction = if noEvent(upper > lower) then min(1, max(0, (magnitude-lower)/(upper-lower))) else 0;
     speed = lowerRate + fraction*(upperRate-lowerRate);
     volume = lowerGain + fraction*(upperGain-lowerGain);
+    annotation(Documentation(info="<html>
+<p>Supply the two rows bracketing the drive. At the midpoint, speed and volume are the means
+of their endpoint values. Values outside the interval clamp to an endpoint. Equal breakpoints
+select the lower row.</p>
+</html>"));
   end CueCurve;
 
   model CueTransition "Suppress an already active rising cue on attach and rearm after resets"
@@ -51,6 +67,12 @@ package Audio "Sound driven by committed simulation observations"
     fire = if noEvent((rising <= 0 or observed > 0) and trigger >= 0 and trigger > previous)
       then 1 else 0;
     opened = if noEvent(gateOpen > 0 and wasClosed > 0) then 1 else 0;
+    annotation(Documentation(info="<html>
+<p>Carry the previous trigger and gate state between observations. A new nonnegative trigger
+must exceed its predecessor to fire. In rising mode the first observation is suppressed when
+<code>observed</code> is zero. The separate <code>opened</code> flag reports a closed-to-open
+gate.</p>
+</html>"));
   end CueTransition;
 
   model ListenerProjection "Project source displacement on the listener's right axis"
@@ -59,6 +81,11 @@ package Audio "Sound driven by committed simulation observations"
   equation
     distance = sqrt(dx*dx + dy*dy + dz*dz);
     balance = (dx*rightX + dy*rightY + dz*rightZ)/max(2, distance);
+    annotation(Documentation(info="<html>
+<p>Use a unit right vector and source displacement in the same frame. The distance is
+Euclidean. Dividing the rightward projection by at least 2 reduces panning near the listener
+and gives zero balance at coincident positions.</p>
+</html>"));
   end ListenerProjection;
 
   model LandscapeCell "Listener coordinates in a north-up sound map with a zero-based host buffer"
@@ -77,6 +104,12 @@ package Audio "Sound driven by committed simulation observations"
     fourth = third+1;
     u = column-i;
     v = row-j;
+    annotation(Documentation(info="<html>
+<p>Use a square map at least two samples wide and a positive physical width in the same units
+as x and z. The four flat offsets are zero-based. Add one to index a Modelica vector. Pass the
+local fractions u and v to
+<a href=\"modelica://Rumoca.Audio.LandscapeMix\">LandscapeMix</a>.</p>
+</html>"));
   end LandscapeCell;
 
   model LandscapeMix "Fade from garden or street ambience to open air with height above local ground"
@@ -105,6 +138,12 @@ package Audio "Sound driven by committed simulation observations"
     air = 0.025+0.30*exposure+0.19*min(1,speed/16);
     wind = air*sqrt(1-strong);
     gale = air*sqrt(strong);
+    annotation(Documentation(info="<html>
+<p>Supply ground heights and urban fractions in
+<a href=\"modelica://Rumoca.Audio.LandscapeCell\">LandscapeCell</a> order. The model
+interpolates both fields before mixing. Use the same altitude datum as the ground samples and
+horizontal wind components in m/s. The outputs are mix levels.</p>
+</html>"));
   end LandscapeMix;
 
   model CueMix "Pressure or intensity falloff, cabin, gate attack and underwater filtering"
@@ -133,6 +172,12 @@ package Audio "Sound driven by committed simulation observations"
     cutoff = 18000*(ceiling/18000)^cabin;
     filtered = if noEvent(bandpass > 0) then bandpass else cutoff;
     frequency = filtered*(1-0.68*wet);
+    annotation(Documentation(info="<html>
+<p>Use metres for listener distances, seconds for elapsed and attack times, and hertz for
+filter frequencies. The propagation flag selects pressure falloff with a range taper. With
+propagation off the model uses inverse-square-like intensity falloff. The rate is limited to
+0.05 through 4.</p>
+</html>"));
   end CueMix;
 
   model CueEnvelope "Emitter scheduling, parameter slew and voice priority on the effects bus"
@@ -156,6 +201,11 @@ package Audio "Sound driven by committed simulation observations"
     duckTime = if noEvent(ducked > 0) then 0.035 else 0.22;
     filterQ = 0.65;
     fullBand = 18000;
+    annotation(Documentation(info="<html>
+<p>The slot staggers scheduling by a fractional phase. A positive ducking flag lowers gain to
+0.2 with a 0.035 s time constant. Clearing it returns the target to 1 with a slower 0.22 s
+time constant.</p>
+</html>"));
   end CueEnvelope;
 
   model RadioPitch "Resample an excited call with a short upward pitch sweep"
@@ -168,6 +218,11 @@ package Audio "Sound driven by committed simulation observations"
     rise = sin(3.141592653589793*phase);
     value = left + (right - left)*(position - noEvent(floor(position)));
     advance = 1 + 0.105*rise^2;
+    annotation(Documentation(info="<html>
+<p>Supply a fractional sample position and its two neighboring values. The result interpolates
+linearly and gives the position increment for the next sample. The sweep uses a 24 kHz time
+base and ends after 0.78 s.</p>
+</html>"));
   end RadioPitch;
 
   model RadioWindow "24 kHz speech bounds and padding in whole 10 ms cue units"
@@ -182,6 +237,11 @@ package Audio "Sound driven by committed simulation observations"
     maximum = 24000*5;
     padding = 960;
     frames = 240*noEvent(ceil((endIndex - startIndex + 2*padding)/240));
+    annotation(Documentation(info="<html>
+<p>At 24 kHz, 240 samples span 10 ms. Supply the first and past-last active sample positions.
+The window expands within the recording bounds and the padded frame count rounds up to a
+multiple of 240.</p>
+</html>"));
   end RadioWindow;
 
   model RadioReceiver "One handset sample with band limiting, receiver noise and cue fade"
@@ -204,5 +264,17 @@ package Audio "Sound driven by committed simulation observations"
     fade = max(0, min(1, edgeDistance/960));
     level = fade*fade*(3 - 2*fade);
     value = level*(0.78*tanh(2.55*nextFiltered) + 0.051*(noise - nextHiss));
+    annotation(Documentation(info="<html>
+<p>Advance one sample at a time and retain the returned seed and filter states for the next
+call. The input RMS sets the level normalization with a floor of 0.001. The edge fade silences
+the first 240 samples.</p>
+</html>"));
   end RadioReceiver;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Audio.Emitter\">Emitter</a> to describe how a committed
+observation changes a cue. <a href=\"modelica://Rumoca.Audio.CueGate\">CueGate</a> selects
+active cues and <a href=\"modelica://Rumoca.Audio.CueCurve\">CueCurve</a> converts the drive
+magnitude to rate and gain. These equations supply parameters for a host player. They do not
+open recordings.</p>
+</html>"));
 end Audio;

@@ -24,7 +24,8 @@ use rumoca_phase_codegen::{
 
 use crate::support;
 
-const MODEL: &str = "RoutingFixture";
+mod fixture;
+use fixture::{MODEL, paired_fixture, u_times_or_plus};
 
 /// Whether `source` reads both the Algorithm Code view and the Solve view: a
 /// GALEC model unit printed from its refinement. (The ODE targets read a
@@ -164,37 +165,6 @@ fn the_solve_c_templates_render_only_from_a_refinement() {
     }
 }
 
-/// A block whose DoStep computes `y := <rhs>` from an input `u`. Every
-/// declaration and span is the same for each `rhs`.
-fn paired_fixture(rhs: galec::Expression) -> CheckedAlgorithmBlock {
-    let variable = |kind, name| galec::InterfaceVariable {
-        kind,
-        decl: galec::VariableDeclaration::scalar(galec::ScalarType::Real, galec::Name::ident(name)),
-        start: None,
-    };
-    let mut block = galec::Block::new(galec::Name::ident(MODEL));
-    block.interface = vec![
-        variable(galec::InterfaceKind::Input, "u"),
-        variable(galec::InterfaceKind::Output, "y"),
-    ];
-    block.do_step.statements = vec![galec::Spanned::new(
-        galec::Statement::Assignment {
-            target: galec::Reference::state(galec::Name::ident("y")),
-            value: rhs,
-        },
-        rumoca_core::Span::from_offsets(rumoca_core::SourceId::from_source_name("r.mo"), 0, 1),
-    )];
-    CheckedAlgorithmBlock::construct(block).expect("paired fixture must be valid GALEC")
-}
-
-fn u_times_or_plus(op: galec::BinaryOp, literal: f64) -> galec::Expression {
-    galec::Expression::binary(
-        op,
-        galec::Expression::Ref(galec::Reference::state(galec::Name::ident("u"))),
-        galec::Expression::Real(literal),
-    )
-}
-
 /// Render `template` from `package` and `refined` with every other input of
 /// the paired control fixed: no source map, the fixture model name, fixed
 /// artifact facts and the renderer's default options.
@@ -214,18 +184,11 @@ fn paired_render(
     .expect("paired render")
 }
 
-/// Expression ownership, the paired-view control.
-///
-/// The input boundary held fixed for every render: the refined Solve block
-/// (one value, refined once from the base), its binary32/signed32 profile,
-/// the block name, interface declarations and spans (so the symbol policy
-/// and state field map), the template bytes, the model name, the artifact
-/// facts, the source map and the renderer's options. The only input that
-/// varies is the GALEC package's DoStep right-hand side: a changed literal
-/// and a changed operation. The C must not change; a body that re-read the
-/// GALEC operations would.
+/// The public boundary must reject a different GALEC operation or literal
+/// before any rendering. The private printer control still checks identical
+/// C for fixed Solve and changed source in algorithm_code_renderer.
 #[test]
-fn c_bodies_are_owned_by_the_solve_block_not_the_galec_expressions() {
+fn all_public_renderers_bind_the_checked_source_to_the_solve_root() {
     let base = paired_fixture(u_times_or_plus(galec::BinaryOp::Mul, 2.0));
     let (base_package, refined) = support::refine(&base).expect("base must refine");
     for (change, rhs) in [
@@ -249,15 +212,64 @@ fn c_bodies_are_owned_by_the_solve_block_not_the_galec_expressions() {
             paired_render(&variant_package, &variant_refined, model_c),
             "the {change} change must show in C printed from its own refinement"
         );
+        let sources = rumoca_core::SourceMap::new();
+        let facts = support::fixture_facts();
+        assert!(
+            AlgorithmCodeTemplateRenderer::with_solve_block(&variant_package, &refined, &sources)
+                .is_err()
+        );
+        assert!(
+            AlgorithmCodeTemplateRenderer::with_solve_block_and_reference(
+                &base_package,
+                &variant_package,
+                &refined,
+                &sources
+            )
+            .is_err()
+        );
+        assert!(
+            AlgorithmCodeTemplateRenderer::with_solve_block_and_reference(
+                &base_package,
+                &variant_package,
+                &variant_refined,
+                &sources
+            )
+            .is_err()
+        );
+        assert!(
+            AlgorithmCodeTemplateRenderer::with_solve_block_and_reference(
+                &base_package,
+                &base_package,
+                &refined,
+                &sources
+            )
+            .is_ok()
+        );
+        assert!(
+            rumoca_phase_codegen::SolveBlockTemplateRenderer::new(
+                &variant_package,
+                &refined,
+                &sources
+            )
+            .is_err()
+        );
         for (name, path) in solve_c_artifacts() {
-            let template =
-                templates::builtin_template_source(name, path).expect("built-in template");
-            assert_eq!(
-                paired_render(&base_package, &refined, template),
-                paired_render(&variant_package, &refined, template),
-                "{name}/{path}: with the Solve block fixed, a GALEC {change} change \
-                 alone must not change the C"
+            let template = templates::builtin_template_source(name, path).unwrap();
+            let render = |root| {
+                rumoca_phase_codegen::render_checked_algorithm_block_template_with_solve(
+                    variant_package.checked_block(),
+                    root,
+                    &sources,
+                    &facts,
+                    template,
+                    MODEL,
+                )
+            };
+            assert!(
+                render(&refined).is_err(),
+                "{change} must be refused for {name}/{path}"
             );
+            assert!(render(&variant_refined).is_ok(), "{name}/{path}");
         }
     }
 }

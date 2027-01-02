@@ -6,12 +6,13 @@
 
 mod inputs;
 #[cfg(test)]
-pub(super) use inputs::models as test_models;
+mod tests;
 mod validate;
+
+#[cfg(test)]
+pub(super) use inputs::models as test_models;
 pub(super) use validate::append_timings;
 pub(super) const METRIC: &str = "Cold Modelica to CUDA source, wall seconds per prepared workload";
-#[cfg(test)]
-mod tests;
 
 use super::{Method, Robot, Scale};
 use crate::benchmark_cmd::{

@@ -267,4 +267,11 @@ protected
     cost := if abs(residual) < bound then 0.5 * inverse * residual * residual
       else limit * (abs(residual) - 0.5 * bound);
   end frictionCost;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Collision.PrimalLineSearch.minimize\">minimize</a> searches
+along a supplied acceleration direction. Give the change in each row residual per unit
+step and a positive regularization for each moving row. By default all rows
+participate. For padded arrays, set <code>activeRows</code> to the length of the valid
+prefix. The outputs are a step multiplier and the cost improvement.</p>
+</html>"));
 end PrimalLineSearch;

@@ -322,8 +322,29 @@ fn owned_event_actions_supply_the_root_projection_until_the_next_write() {
         kernel.parameter_observations.test_root_outputs(stamp, 0),
         None
     );
+    let checkpoint = kernel.fmu_state().unwrap();
     let error = kernel.update_discrete_states().unwrap_err();
     assert!(error.to_string().contains("invalid calibration"));
+    assert!(
+        kernel.verification_matches_snapshot(&checkpoint),
+        "failed event restores its complete entry"
+    );
+    assert!(
+        kernel.enter_continuous_time_mode().is_err(),
+        "failed event cannot publish a right limit"
+    );
+    // Repair the input within the same pending event and retry.
+    kernel
+        .set_float64(
+            &[MeValueRef {
+                backing: MeFloat64Backing::InputParameter(0),
+                instance_brand: Rc::clone(&kernel.instance_brand),
+            }],
+            &[1.0],
+        )
+        .unwrap();
+    kernel.update_discrete_states().unwrap();
+    kernel.enter_continuous_time_mode().unwrap();
 }
 
 #[test]

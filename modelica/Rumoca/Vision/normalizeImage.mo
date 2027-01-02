@@ -14,4 +14,9 @@ algorithm
       end for;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>For channel c the result is <code>(image-offset[c])*scale[c]</code>. Supply one offset and
+one multiplier per channel, in image order. The defaults leave the image unchanged. A
+two-channel pixel {5,50} with offsets {1,10} and scales {1,0.1} becomes {4,4}.</p>
+</html>"));
 end normalizeImage;

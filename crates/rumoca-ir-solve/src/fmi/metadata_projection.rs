@@ -5,6 +5,52 @@ use crate::SolveInitialValues;
 use serde::Serialize;
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 
+/// Export the declarations' actual unit names, with SI base relations only
+/// where known. FMI permits a name-only Unit for tool-specific units; an
+/// unknown mapping must not invent conversion factors or dimensions.
+#[derive(Serialize)]
+pub(super) struct FmiUnitDefinition<'a> {
+    name: &'a str,
+    base: Option<&'a str>,
+}
+
+pub(super) fn unit_definitions(variables: &[FmiVariable]) -> Vec<FmiUnitDefinition<'_>> {
+    let mut names = std::collections::BTreeSet::from(["s"]);
+    names.extend(
+        variables
+            .iter()
+            .filter(|variable| variable.value_kind() == crate::SolveVariableValueKind::Real)
+            .filter_map(FmiVariable::unit)
+            .filter(|name| !name.is_empty()),
+    );
+    names
+        .into_iter()
+        .map(|name| FmiUnitDefinition {
+            name,
+            base: match name {
+                "kg" | "m" | "s" | "A" | "K" | "mol" | "cd" | "rad" => Some(name),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// The source-issued nominal runs in state-vector order. A missing nominal
+/// means one, not the (potentially start-expanded) private solver scale.
+pub(super) fn state_nominals(
+    metadata: &super::FmiMetadata,
+) -> Result<SolveInitialValues, crate::SolveInitialValuesError> {
+    let mut runs = Vec::with_capacity(metadata.state_variable_indices().len());
+    for &index in metadata.state_variable_indices() {
+        let variable = &metadata.variables()[index];
+        runs.push(match variable.nominal() {
+            Some(nominal) => nominal.clone(),
+            None => SolveInitialValues::repeat(1.0, variable.scalar_count())?,
+        });
+    }
+    SolveInitialValues::concatenate(runs)
+}
+
 /// One borrowed inventory encoder, available only through admitted codegen views.
 pub(super) struct SerializedFmiVariables<'inventory> {
     variables: &'inventory [FmiVariable],

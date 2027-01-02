@@ -4,6 +4,7 @@
 //! module reports how many ToDae failures are ED001 and, for each ED001 model,
 //! which component dominates the gap and which balance clamps were exercised.
 
+use super::{get_str, get_u64, phase, typed_failure_bucket};
 use rumoca_core::split_first_top_level;
 use rumoca_worker::ModelFailureBucket;
 use serde::Serialize;
@@ -67,23 +68,8 @@ pub(super) fn model_package(model_name: &str) -> String {
     }
 }
 
-fn str_field<'a>(entry: &'a Value, key: &str) -> Option<&'a str> {
-    entry.get(key).and_then(Value::as_str)
-}
-
-fn u64_field(entry: &Value, key: &str) -> Option<u64> {
-    entry.get(key).and_then(Value::as_u64)
-}
-
 fn bare_error_code(entry: &Value) -> Option<&str> {
-    str_field(entry, "error_code").map(short_error_code)
-}
-
-/// The typed failure bucket a result row carries, if any. Unknown names are
-/// rejected rather than coerced, so a producer/consumer skew shows up as
-/// "untyped" instead of being filed under a familiar bucket.
-fn typed_failure_bucket(entry: &Value) -> Option<ModelFailureBucket> {
-    serde_json::from_value(entry.get("failure_bucket")?.clone()).ok()
+    get_str(entry, "error_code").map(short_error_code)
 }
 
 /// True when the row is a DAE-construction failure (balanced or not).
@@ -96,7 +82,7 @@ fn is_dae_construction_failure(entry: &Value) -> bool {
             bucket,
             ModelFailureBucket::DaeConstruction | ModelFailureBucket::DaeBalance
         ),
-        None => str_field(entry, "phase_reached") == Some("ToDae"),
+        None => phase(entry) == Some("ToDae"),
     }
 }
 
@@ -112,7 +98,7 @@ pub(super) fn is_balance_failure(entry: &Value) -> bool {
 }
 
 fn balance_record(entry: &Value, reproduction: String) -> Option<BalanceCohortRecord> {
-    let model_name = str_field(entry, "model_name")?.to_string();
+    let model_name = get_str(entry, "model_name")?.to_string();
     let detail = entry.get("balance_detail")?;
     let detail: rumoca_compile::analysis::BalanceDetail =
         serde_json::from_value(detail.clone()).ok()?;
@@ -144,7 +130,7 @@ pub(super) fn collect_balance_cohort(
             continue;
         }
         cohort.balance_failures += 1;
-        let Some(model_name) = str_field(entry, "model_name") else {
+        let Some(model_name) = get_str(entry, "model_name") else {
             continue;
         };
         *cohort
@@ -169,14 +155,14 @@ pub(super) fn balance_record_from_scalar_columns(
     entry: &Value,
     reproduction: String,
 ) -> Option<BalanceCohortRecord> {
-    let model_name = str_field(entry, "model_name")?.to_string();
+    let model_name = get_str(entry, "model_name")?.to_string();
     let balance = entry.get("balance").and_then(Value::as_i64)?;
     Some(BalanceCohortRecord {
         package: model_package(&model_name),
         model_name,
         balance,
-        equations: u64_field(entry, "scalar_equations").unwrap_or(0),
-        unknowns: u64_field(entry, "scalar_unknowns").unwrap_or(0),
+        equations: get_u64(entry, "scalar_equations").unwrap_or(0),
+        unknowns: get_u64(entry, "scalar_unknowns").unwrap_or(0),
         dominant_term: "unrecorded".to_string(),
         reproduction,
     })

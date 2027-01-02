@@ -134,6 +134,11 @@ impl TypeChecker {
         {
             return true;
         }
+        if let (Some(Type::Enumeration(a)), Some(Type::Enumeration(b))) =
+            (type_table.get(lhs_root), type_table.get(rhs_root))
+        {
+            return a.compatible_with(b);
+        }
         matches!(
             (type_table.get(lhs_root), type_table.get(rhs_root)),
             (Some(Type::Builtin(_)), Some(Type::Builtin(_)))
@@ -272,12 +277,13 @@ impl TypeChecker {
         &mut self,
         comp: &rumoca_ir_ast::ComponentReference,
         type_table: &TypeTable,
+        active_domains: Option<&[TypeId]>,
     ) {
         if self.is_iterator_reference(comp) {
             return;
         }
         match self.resolve_component_reference_type(comp, type_table) {
-            Ok(_) => self.validate_component_subscripts(comp),
+            Ok(_) => self.validate_component_subscripts(comp, active_domains, type_table),
             Err(ComponentReferenceTypeError::MissingMember(missing)) => {
                 self.emit_unknown_component_member(missing, type_table);
             }
@@ -297,9 +303,13 @@ impl TypeChecker {
         }
     }
 
-    /// MLS §10.5.1: the number of subscripts must not exceed the declared
-    /// dimensions, and literal index subscripts must stay within bounds.
-    fn validate_component_subscripts(&mut self, comp: &rumoca_ir_ast::ComponentReference) {
+    /// MLS §10.5: check rank throughout and constant index values on active paths.
+    fn validate_component_subscripts(
+        &mut self,
+        comp: &rumoca_ir_ast::ComponentReference,
+        mut active_domains: Option<&[TypeId]>,
+        types: &TypeTable,
+    ) {
         // Absence from the concrete instance-shape index is unknown, not a
         // scalar declaration. A known scalar is represented explicitly as
         // `Some(Vec::new())` by the shape index.
@@ -348,19 +358,33 @@ impl TypeChecker {
             let Some(subscripts) = part.subs.as_ref() else {
                 continue;
             };
+            let group = active_domains.map(|domains| {
+                let (group, rest) = domains.split_at(subscripts.len());
+                active_domains = Some(rest);
+                group
+            });
             let Some(known_shape) = effective_shape.as_mut() else {
                 continue;
             };
-            self.validate_subscript_group(&prefix, known_shape, subscripts, &part.ident.location);
+            self.validate_subscript_group(
+                Some(&prefix),
+                known_shape,
+                subscripts,
+                &part.ident.location,
+                group,
+                types,
+            );
         }
     }
 
-    fn validate_subscript_group(
+    pub(super) fn validate_subscript_group(
         &mut self,
-        path: &ComponentPath,
+        path: Option<&ComponentPath>,
         effective_shape: &mut Vec<usize>,
         subscripts: &[rumoca_ir_ast::Subscript],
         location: &rumoca_core::Location,
+        active_domains: Option<&[TypeId]>,
+        types: &TypeTable,
     ) {
         let Some(span) = self.diagnostic_location_span(location, "component subscript validation")
         else {
@@ -370,7 +394,8 @@ impl TypeChecker {
             self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
                 "ET009",
                 format!(
-                    "`{path}` has {} dimension(s) but is subscripted with {} subscript(s) (MLS §10.5.1)",
+                    "{} has {} dimension(s) but is subscripted with {} subscript(s) (MLS §10.5.1)",
+                    subscript_subject(path),
                     effective_shape.len(),
                     subscripts.len()
                 ),
@@ -379,30 +404,41 @@ impl TypeChecker {
             ));
             return;
         }
-        for (subscript, dim) in subscripts.iter().zip(effective_shape.iter()) {
-            let rumoca_ir_ast::Subscript::Expression(Expression::Terminal {
-                terminal_type: rumoca_ir_ast::TerminalType::UnsignedInteger,
-                token,
-                ..
-            }) = subscript
-            else {
+        if let Some(domains) = active_domains {
+            self.check_index_bounds(path, effective_shape, subscripts, domains, types);
+        }
+        effective_shape.drain(..subscripts.len());
+    }
+
+    fn check_index_bounds(
+        &mut self,
+        path: Option<&ComponentPath>,
+        shape: &[usize],
+        subscripts: &[rumoca_ir_ast::Subscript],
+        domains: &[TypeId],
+        types: &TypeTable,
+    ) {
+        for ((subscript, &dim), &domain) in subscripts.iter().zip(shape).zip(domains) {
+            // Boolean and enumeration end are typed upper bounds, never ordinals.
+            if domain != types.integer() {
+                continue;
+            }
+            let rumoca_ir_ast::Subscript::Expression(expr) = subscript else {
                 continue;
             };
-            let Ok(index) = token.text.parse::<usize>() else {
-                continue;
-            };
-            if index < 1 || index > *dim {
+            if let Some((index, span)) =
+                out_of_bounds_index(expr, dim, &|value| self.index_value(value, dim, types))
+            {
                 self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
                     "ET009",
                     format!(
-                        "subscript {index} for `{path}` is out of bounds for dimension of size {dim} (MLS §10.5.1)"
+                        "subscript {index} for {} is out of bounds for dimension of size {dim} (MLS §10.5)", subscript_subject(path)
                     ),
                     "subscripted reference here",
                     span,
                 ));
             }
         }
-        effective_shape.drain(..subscripts.len());
     }
 
     /// True when two builtin roots cannot appear on the two sides of an
@@ -429,4 +465,60 @@ impl TypeChecker {
                 | (BuiltinType::Clock, BuiltinType::Clock)
         )
     }
+}
+
+fn subscript_subject(path: Option<&ComponentPath>) -> String {
+    path.map_or_else(|| "array expression".to_owned(), |name| format!("`{name}`"))
+}
+
+fn out_of_bounds_index(
+    expr: &Expression,
+    extent: usize,
+    position: &impl Fn(&Expression) -> Option<i64>,
+) -> Option<(i64, rumoca_core::Span)> {
+    let invalid =
+        |index: i64| !matches!(usize::try_from(index), Ok(i) if (1..=extent).contains(&i));
+    let index = match expr {
+        Expression::Array { elements, .. } => {
+            return elements
+                .iter()
+                .find_map(|item| out_of_bounds_index(item, extent, position));
+        }
+        Expression::Parenthesized { inner, .. } => {
+            return out_of_bounds_index(inner, extent, position);
+        }
+        Expression::Range {
+            start, step, end, ..
+        } => {
+            let lower = position(start)?;
+            let upper = position(end)?;
+            if !invalid(lower) && !invalid(upper) {
+                return None;
+            }
+            let step = step.as_deref().map_or(Some(1), position)?;
+            selected_extremes(lower, step, upper)?
+                .into_iter()
+                .find(|&value| invalid(value))?
+        }
+        _ => position(expr)?,
+    };
+    invalid(index).then_some((index, expr.span()))
+}
+
+/// An empty slice selects no indices and a strided slice need not reach its
+/// written stop. Ask the structural domain for its last actual position.
+fn selected_extremes(lower: i64, step: i64, upper: i64) -> Option<[i64; 2]> {
+    let domain = rumoca_core::StructuredIndexDomain {
+        binders: vec![rumoca_core::StructuredIndexBinder {
+            provenance: rumoca_core::IndexBinderProvenance::Generated,
+            id: 0,
+            display_name: String::new(),
+            lower,
+            upper,
+            step,
+        }],
+    };
+    let last = domain.scalar_count().ok()?.checked_sub(1)?;
+    let tuple = domain.index_tuple_at(last).ok()??;
+    Some([lower, *tuple.first()?])
 }

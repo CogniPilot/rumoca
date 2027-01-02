@@ -16,6 +16,14 @@ impl ConstantOccurrenceId {
     }
 }
 
+/// An ambiguous constant read cannot supply a semantic value.
+#[derive(Debug)]
+pub(crate) struct PackageConstantAmbiguity {
+    pub(crate) constant: String,
+    pub(crate) packages: Vec<String>,
+    pub(crate) span: Option<rumoca_core::Span>,
+}
+
 /// Context for flattening.
 pub(crate) struct Context {
     /// The flat model's shared calls as of the last evaluation round, so a
@@ -33,9 +41,6 @@ pub(crate) struct Context {
     /// General constant expression values (scalars/arrays) extracted from
     /// class/package constants and redeclare/extends modifications.
     pub constant_values: rustc_hash::FxHashMap<String, rumoca_core::Expression>,
-    /// Constant values keyed by their exact Resolve declaration identity.
-    pub constant_values_by_def_id:
-        rustc_hash::FxHashMap<rumoca_core::DefId, rumoca_core::Expression>,
     /// Constant values keyed by the package scope that exposes the declaration
     /// and its exact Resolve declaration identity (MLS §7.3: a package that
     /// extends another with modifications gives an inherited constant its own
@@ -49,12 +54,10 @@ pub(crate) struct Context {
     /// The packages that expose each constant declaration, the keys of its
     /// entries in `constant_values_by_scope`.
     pub(crate) constant_exposing_scopes: rustc_hash::FxHashMap<rumoca_core::DefId, Vec<String>>,
-    /// Declaration-only reads answered while packages disagree on the value
-    /// (see `Context::declaration_constant_value`), one per declaration,
-    /// reported as warnings on the flat model.
-    pub(crate) package_constant_ambiguities: std::cell::RefCell<
-        indexmap::IndexMap<rumoca_core::DefId, rumoca_ir_flat::PackageConstantAmbiguity>,
-    >,
+    /// Declaration-only reads refused while packages disagree on the value
+    /// (see `Context::declaration_constant_value`), one per declaration.
+    pub(crate) package_constant_ambiguities:
+        std::cell::RefCell<indexmap::IndexMap<rumoca_core::DefId, PackageConstantAmbiguity>>,
     /// First omitted standalone call per resolved callee, in source traversal order.
     pub(crate) ignored_call_equations: std::cell::RefCell<
         indexmap::IndexMap<Result<rumoca_core::DefId, String>, rumoca_ir_flat::IgnoredCallEquation>,

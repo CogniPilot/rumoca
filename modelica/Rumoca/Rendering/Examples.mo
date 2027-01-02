@@ -22,6 +22,11 @@ package Examples "Native Modelica rendering of ECS entity data"
     for i in 1:7 loop
       rendered.linkPose[i,:]=cat(1,p[i,:],Rumoca.LieGroups.SO3.Quat.from_DCM(R[i,:,:]));
     end for;
+    annotation(Documentation(info="<html>
+<p>A scalar phase drives the joint angles. Seven rows publish the link poses, each with three
+position components followed by a scalar-first quaternion. The renderer associates a separate
+radius and colour with each row.</p>
+</html>"));
   end ArticulatedFigure;
 
   model Ground "Static plane entity"
@@ -31,6 +36,10 @@ package Examples "Native Modelica rendering of ECS entity data"
     rendered.pose.q={1,0,0,0};
     rendered.nLinks=0;
     rendered.linkPose=zeros(7,7);
+    annotation(Documentation(info="<html>
+<p>This plane contributes its root elevation to the scene. It publishes zero active links even
+though the common pose buffer reserves space for seven.</p>
+</html>"));
   end Ground;
 
   partial model Display "Scene facts read from the Core Render system"
@@ -52,6 +61,11 @@ package Examples "Native Modelica rendering of ECS entity data"
     for i in 1:7 loop
       radius[i]=if i <= render.nLinks[1] and render.meshId[1] == 1 then radii[i] else 0;
     end for;
+    annotation(Documentation(info="<html>
+<p>This partial scene wires a figure and ground plane to separate render slots. The figure
+phase starts at 0.35 and increases by 2 per second. Extend the scene with an image calculation
+as in <a href=\"modelica://Rumoca.Rendering.Examples.Frame\">Frame</a>.</p>
+</html>"));
   end Display;
 
   model Frame "CPU reference frame with all pixels in Modelica"
@@ -60,7 +74,12 @@ package Examples "Native Modelica rendering of ECS entity data"
   equation
     rgb=Software.image(width,height,{0,0,1,3,1,5,0},ray,up,eye,
       render.linkPose[1,:,:],radius,colors,render.pose[2,3]);
-    annotation(experiment(StopTime=0.25,Interval=0.25));
+    annotation(experiment(StopTime=0.25,Interval=0.25),
+      Documentation(info="<html>
+<p>Read <code>rgb</code> in row, column and colour-channel order. The scene uses the seven
+link poses from the first entity and ground height from the second. The default 0.25 s
+experiment advances the figure phase by 0.5.</p>
+</html>"));
   end Frame;
 
   model PathFrame "Optional offline path tracing of the Render system's articulated spheres"
@@ -108,7 +127,12 @@ package Examples "Native Modelica rendering of ECS entity data"
           radius,colors,raysPerPixel,maxBounces,(row-1)*width+col);
       end for;
     end for;
-    annotation(experiment(StopTime=0.25,Interval=0.25));
+    annotation(experiment(StopTime=0.25,Interval=0.25),
+      Documentation(info="<html>
+<p>The default image is 8 rows by 12 columns with three linear colour channels. Each pixel
+averages eight rays with up to three bounces. Increasing the sample count changes the
+deterministic sample sequence as well as the amount of work.</p>
+</html>"));
   end PathFrame;
 
   model OccludingPanel "One Modelica image of a straight opaque edge moving across a bright panel"
@@ -132,7 +156,13 @@ package Examples "Native Modelica rendering of ECS entity data"
         dRgbOffset[row,col,:]=edges[(row-1)*width+col].dRgbOffset;
       end for;
     end for;
-    annotation(experiment(StopTime=1,Interval=0.02));
+    annotation(experiment(StopTime=1,Interval=0.02),
+      Documentation(info="<html>
+<p>The default image has 8 rows, 12 columns and three colour channels. Compare
+<code>rgb</code> with <code>dRgbOffset</code> near the moving edge. The derivative is with
+respect to offset in pixels. Multiply by the speed in pixels per second for the time
+derivative where it exists.</p>
+</html>"));
   end OccludingPanel;
 
   model MeshOccluder "Moving triangle edge sampled with and without a nearer occluder"
@@ -157,7 +187,12 @@ package Examples "Native Modelica rendering of ECS entity data"
     hidden.vertices[1,:,:] = view.vertices[1,:,:];
     hidden.vertices[2,:,:] = back;
     hidden.vertices[3,:,:] = cover;
-    annotation(experiment(StopTime=1,Interval=0.025));
+    annotation(experiment(StopTime=1,Interval=0.025),
+      Documentation(info="<html>
+<p>The same vertical edge moves across the centre pixel in two scenes. In one, a nearer
+triangle covers the edge. In the other, that triangle is shifted sideways. Compare the colour
+responses as the edge passes the centre at 0.5 s.</p>
+</html>"));
   end MeshOccluder;
 
   model CornerCrossing "Oblique edge spanning a pixel corner with both endpoints outside"
@@ -170,7 +205,12 @@ package Examples "Native Modelica rendering of ECS entity data"
     view.colors = [1,0.4,0.2];
     view.background = {0,0,0};
     view.pixel = {0,0};
-    annotation(experiment(StopTime=1,Interval=0.025));
+    annotation(experiment(StopTime=1,Interval=0.025),
+      Documentation(info="<html>
+<p>Follow the diagonal edge across a pixel centred at the origin. Its two endpoints remain
+outside the pixel, yet part of the segment lies inside. This tests coverage that an
+endpoint-only check would miss.</p>
+</html>"));
   end CornerCrossing;
 
   model PartialOcclusion "Moving silhouette cut by a nearer triangle"
@@ -188,7 +228,12 @@ package Examples "Native Modelica rendering of ECS entity data"
     view.background = {0.02,0.2,0.92};
     view.pixel = {0,0};
     red = view.rgb[1];
-    annotation(experiment(StopTime=1,Interval=0.025));
+    annotation(experiment(StopTime=1,Interval=0.025),
+      Documentation(info="<html>
+<p>The nearer triangle hides part of the rear silhouette. Follow the red channel as the rear
+edge moves from −0.2 to 0.2 at the default offset. Changing offset translates only that
+edge.</p>
+</html>"));
   end PartialOcclusion;
 
   model CrossingDepth "Two covering surfaces exchange depth order along a moving diagonal"
@@ -201,7 +246,12 @@ package Examples "Native Modelica rendering of ECS entity data"
     view.rearColor = {0,1,0};
     view.background = {0,0,1};
     view.pixel = {0,0};
-    annotation(experiment(StopTime=1,Interval=0.025));
+    annotation(experiment(StopTime=1,Interval=0.025),
+      Documentation(info="<html>
+<p>Two triangles cover the same pixel footprint. Their relative depth changes along a diagonal
+while the projected vertices stay fixed. Inspect the red and green channels to isolate changes
+in depth order.</p>
+</html>"));
   end CrossingDepth;
 
   model Pixel "Sphere and plane proof for one GPU invocation"
@@ -248,5 +298,17 @@ package Examples "Native Modelica rendering of ECS entity data"
       colorAt[i+1,:]=noEvent(if nearest[i+1]<nearest[i] then irradiance[i]*color[i,:] else colorAt[i,:]);
     end for;
     rgb=colorAt[8,:];
+    annotation(Documentation(info="<html>
+<p>Supply one row and column together with seven pose rows, radii and RGB triples. The three
+returned channels describe a single sample. The caller is responsible for assembling samples
+into an image.</p>
+</html>"));
   end Pixel;
+  annotation(Documentation(info="<html>
+<p>For a small image with a known derivative, start with
+<a href=\"modelica://Rumoca.Rendering.Examples.OccludingPanel\">OccludingPanel</a>. Compare
+<a href=\"modelica://Rumoca.Rendering.Examples.Frame\">Frame</a> and
+<a href=\"modelica://Rumoca.Rendering.Examples.PathFrame\">PathFrame</a> for two ways to
+evaluate the articulated scene. The outputs are numeric arrays.</p>
+</html>"));
 end Examples;

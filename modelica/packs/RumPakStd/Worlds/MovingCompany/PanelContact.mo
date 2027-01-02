@@ -52,4 +52,14 @@ package PanelContact "Sensitivity probes using the ECS material law and axis-ali
     velocity:=state[2]+shape[3]*((load+4*support[3])/drive[3]-9.80665);
     next:={state[1]+shape[3]*velocity,velocity,load};
   end transfer;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.MovingCompany.PanelContact.support\">support</a>
+isolates a spherical carton corner against a tread.
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.PanelContact.transfer\">transfer</a>
+keeps only symmetric vertical motion in the lift experiment. Its state is the rise
+from the initial centre and vertical speed.</p>
+<p>Use the reduced calculation to inspect changes near first contact and liftoff. For the
+freely moving carton with separate finger contacts, see
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Checks.Lift\">Lift</a>.</p>
+</html>"));
 end PanelContact;

@@ -128,4 +128,9 @@ package Aerodrome "Estimated paved aeroways and paint from surveyed axes and out
     length = 0.27;
     breadth = noEvent(if index<2 then width else pitch*0.55);
   end Hold;
+  annotation(Documentation(info="<html>
+<p><code>Profile</code> uses measured pavement width when available. Without that measurement
+it estimates 30 m for a runway shorter than 1800 m and 45 m for a longer one, including the
+threshold. These are scenery defaults.</p>
+</html>"));
 end Aerodrome;

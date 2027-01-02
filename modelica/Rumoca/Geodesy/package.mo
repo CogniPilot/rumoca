@@ -11,6 +11,12 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     Real latitude_deg = 0.0 "Reference latitude [deg]";
     Real longitude_deg = 0.0 "Reference longitude [deg]";
     Real altitude_m = 0.0 "Reference altitude above the datum [m]";
+    annotation(Documentation(info="<html>
+<p>Enter latitude and longitude in degrees. At the default origin on the equator and
+prime meridian, <a href=\"modelica://Rumoca.Geodesy.wgs84Ecef\">wgs84Ecef</a> returns
+{6378137,0,0} m. For that conversion use height above the WGS84 ellipsoid. The local
+spherical helpers simply subtract heights referred to a common datum.</p>
+</html>"));
   end GeodeticOrigin;
 
   function wgs84Ecef "Position in the WGS84 Earth-centered, Earth-fixed frame"
@@ -27,6 +33,12 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     position := {(primeVertical+origin.altitude_m)*cos(latitude)*cos(longitude),
                  (primeVertical+origin.altitude_m)*cos(latitude)*sin(longitude),
                  ((1-Wgs84EccentricitySquared)*primeVertical+origin.altitude_m)*sin(latitude)};
+    annotation(Documentation(info="<html>
+<p>Provide geodetic angles in degrees and ellipsoidal height in metres. This returns a
+position relative to the centre of the Earth. To obtain a local displacement, subtract
+the reference position before applying
+<a href=\"modelica://Rumoca.Geodesy.ecefToEnuRotation\">ecefToEnuRotation</a>.</p>
+</html>"));
   end wgs84Ecef;
 
   function ecefToEnuRotation "Rotate ECEF displacement into local east, north, up"
@@ -41,6 +53,11 @@ package Geodesy "Local-frame and geodetic conversion helpers"
     rotation := [-sin(longitude),cos(longitude),0;
                  -sin(latitude)*cos(longitude),-sin(latitude)*sin(longitude),cos(latitude);
                   cos(latitude)*cos(longitude), cos(latitude)*sin(longitude),sin(latitude)];
+    annotation(Documentation(info="<html>
+<p>The rows are the east, north and up axes in Earth-centred, Earth-fixed coordinates. At
+latitude and longitude zero, a displacement {1,2,3} m in that frame becomes {2,3,1} m
+locally. The matrix rotates vectors without translating the origin.</p>
+</html>"));
   end ecefToEnuRotation;
 
   function localNorthEastToLatLon
@@ -82,6 +99,11 @@ package Geodesy "Local-frame and geodetic conversion helpers"
 
     lat_lon_deg[1] := lat * 180.0 / pi;
     lat_lon_deg[2] := lon * 180.0 / pi;
+    annotation(Documentation(info="<html>
+<p>Enter the origin angles in degrees, then the offsets in metres with north first. The
+default sphere has radius 6378137 m. For east-first input with a vertical component
+use <a href=\"modelica://Rumoca.Geodesy.localEnuToGeodetic\">localEnuToGeodetic</a>.</p>
+</html>"));
   end localNorthEastToLatLon;
 
   function latLonToLocalNorthEast
@@ -131,6 +153,12 @@ package Geodesy "Local-frame and geodetic conversion helpers"
       distance_m := earth_radius_m * centralAngle;
       north_east_m := {distance_m * cos(bearing), distance_m * sin(bearing)};
     end if;
+    annotation(Documentation(info="<html>
+<p>This spherical calculation returns north first, then east, in metres. It uses the
+shorter arc and treats central angles up to 1e-12 rad as zero. At antipodal points
+there is no unique initial direction. Use one fixed origin and radius for local round
+trips.</p>
+</html>"));
   end latLonToLocalNorthEast;
 
   function geodeticToLocalEnu
@@ -215,17 +243,17 @@ package Geodesy "Local-frame and geodetic conversion helpers"
 
   annotation(Documentation(info="<html>
     <h4>Overview</h4>
-    <p>Spherical great-circle conversions between a geodetic frame and a local
-    tangent frame anchored at a <code>GeodeticOrigin</code>. The local frame is
-    East-North-Up (x East, y North, z Up), matching the world z-up convention of
-    the rigid-body plants and the multirotor controllers.</p>
-    <p><code>latLonToLocalNorthEast</code> is the exact inverse of
-    <code>localNorthEastToLatLon</code>; the East-North-Up wrappers add the
-    altitude channel and the route helpers project whole waypoint lists at
-    parameter time. Missions with global waypoints project them once through a
-    fixed mission origin. These are spherical approximations, not ellipsoidal
-    geodesy. Round-trip consistency does not establish geographic accuracy;
-    assess projection error over the intended operating area.</p>
+    <p>Choose the geometry before converting coordinates. For an Earth-centred
+    Cartesian position on the WGS84 ellipsoid use
+    <a href=\"modelica://Rumoca.Geodesy.wgs84Ecef\">wgs84Ecef</a>. For a small
+    equirectangular map see <a href=\"modelica://Rumoca.Geodesy.LocalMap\">LocalMap</a>.</p>
+    <p>The great-circle helpers use a sphere of radius 6378137 m by default.
+    <a href=\"modelica://Rumoca.Geodesy.latLonToLocalNorthEast\">latLonToLocalNorthEast</a>
+    returns north then east. The local three-dimensional wrappers return east,
+    north and up in metres. The route helpers apply the same conversion to rows
+    of points. Very small offsets can round to zero and an antipodal point has
+    no unique bearing. Check projection error over the intended area even when
+    a local round trip recovers the input.</p>
     <h4>Keep one world origin</h4>
     <p>Choose a fixed <code>GeodeticOrigin</code> before converting GPS and
     mission waypoints. Changing it changes the world coordinates of every

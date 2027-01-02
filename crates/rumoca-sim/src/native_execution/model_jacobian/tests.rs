@@ -175,7 +175,7 @@ fn compiled(source: SolveExecutionSource) -> Rc<dyn CompiledSolveModelStateJacob
 
 #[test]
 fn retained_native_model_jacobian_outlives_the_external_source_handle() {
-    let source = SolveExecutionSource::new(model(NONLINEAR, "OwnedJacobian"));
+    let source = SolveExecutionSource::new(model(NONLINEAR, "OwnedJacobian")).unwrap();
     let parameters = source.model().parameters.clone();
     let code = compiled(source.clone());
     drop(source);
@@ -191,7 +191,7 @@ fn retained_native_model_jacobian_matches_the_independent_directional_runtime() 
     let model = model(NONLINEAR, "OwnedJacobian");
     let reference = rumoca_solver::SolveRuntime::new(&model).unwrap();
     assert!(reference.model_state_jacobian_fallback_reason().is_some());
-    let code = compiled(SolveExecutionSource::new(model.clone()));
+    let code = compiled(SolveExecutionSource::new(model.clone()).unwrap());
     for (time, state) in [(0.0, [1.0, 2.0]), (0.5, [-0.25, 3.0]), (2.0, [4.0, -1.0])] {
         let report = reference.eval_state_jacobian(
             time,
@@ -220,7 +220,7 @@ fn unsupported_projection_retains_a_specific_capability_reason() {
     equation der(x)=a; a+a*a=x; end ProjectedJacobian;",
         "ProjectedJacobian",
     );
-    match prepare(SolveExecutionSource::new(model)).unwrap() {
+    match prepare(SolveExecutionSource::new(model).unwrap()).unwrap() {
         ModelStateJacobianPreparation::Unsupported { reason } => {
             assert!(
                 reason.contains("solver coordinates") || reason.contains("algebraic"),
@@ -242,7 +242,7 @@ fn finite_model_guard_failure_keeps_the_complete_caller_output() {
         "ConstantJacobian",
     );
     let parameters = model.parameters.clone();
-    let code = compiled(SolveExecutionSource::new(model));
+    let code = compiled(SolveExecutionSource::new(model).unwrap());
     let mut out = [41.0, 42.0, 43.0, 44.0];
     assert!(
         code.call(&[f64::NAN, 2.0], &parameters, 0.0, &mut out)

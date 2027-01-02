@@ -1,9 +1,8 @@
 //! `cargo xtask licenses`: regenerate or check `infra/licenses/THIRD_PARTY_NOTICES.md`,
 //! the attribution notice that ships with the published binaries.
 //!
-//! The binaries are statically linked, so they carry the code of every crate
-//! the file lists, and every one of those licenses conditions redistribution
-//! on its notice being reproduced. The file is that reproduction, rendered by
+//! The workspace dependency graph is an attribution superset of the crates
+//! embedded in each binary. The file reproduces applicable notices, rendered by
 //! `cargo-about` from `infra/licenses/about.toml` and `about.hbs`.
 
 use anyhow::{Context, Result, bail};

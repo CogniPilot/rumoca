@@ -21,6 +21,18 @@ computations; ordinary branch-free RHS functions remain suitable for `vmap`.
   slots of the input are read. Coupled or implicit algebraic blocks, and
   tensor-affine assignments, are still rejected (`residual_equations`).
 - Output: a Python module exporting `rhs(t, x, u, p)` with JAX array operations.
+  For a model with a potentially failing linear solve, the checked Solve
+  inventory sets `RHS_REQUIRES_STATUS = True`: `rhs` then returns the same
+  `(error, xdot)` PyTree as `rhs_checked`. In eager or compiled execution,
+  call `error.throw()` on the host **before** consuming `xdot`. The
+  ordinary RHS of a model without that operation retains the array ABI.
+  The generated module's `RHS_ABI` and `*_jax_abi.json` receipt name the
+  same versioned ABI (`checked-status-v1` or `array-v1`).
+  `rhs_eager` checks and throws on the host, and
+  `rhs_unchecked_math` explicitly assumes a proved regular domain.
+  For checked AD, apply `jax.experimental.checkify.checkify` to the
+  derivative transform of `rhs_unchecked_math` and handle its error.
+  No XLA callback or fabricated finite fallback transports a fault.
 - The function is side-effect free and preserves checked storage ordering.
 - Scalar tensor views are emitted as JAX expressions rather than precomputed
   host values.

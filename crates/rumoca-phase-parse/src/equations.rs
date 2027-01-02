@@ -30,13 +30,55 @@ parsed_payload!(ParsedEquationBlock, EquationBlock, EquationBlock);
 parsed_payload!(ParsedStatement, Statement, Statement);
 parsed_payload!(ParsedStatementBlock, StatementBlock, StatementBlock);
 
+/// MLS §2.3.1 treats only the escaped question mark and double quote
+/// as redundant in an identifier. Consume escapes in pairs to preserve
+/// a literal backslash before either character. Keep the source location.
+fn canonical_quoted_identifier(mut token: rumoca_core::Token) -> rumoca_core::Token {
+    if !token.text.contains('\\') {
+        return token;
+    }
+    let mut result = String::with_capacity(token.text.len());
+    let mut chars = token.text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(escape) = chars.next()
+        {
+            if !matches!(escape, '?' | '"') {
+                result.push(c);
+            }
+            result.push(escape);
+        } else {
+            result.push(c);
+        }
+    }
+    token.text = result.into();
+    token
+}
+
 impl TryFrom<&modelica_grammar_trait::Ident> for rumoca_core::Token {
     type Error = anyhow::Error;
 
     fn try_from(ast: &modelica_grammar_trait::Ident) -> std::result::Result<Self, Self::Error> {
         match ast {
             modelica_grammar_trait::Ident::BasicIdent(tok) => Ok((&tok.basic_ident).into()),
-            modelica_grammar_trait::Ident::QIdent(tok) => Ok((&tok.q_ident).into()),
+            modelica_grammar_trait::Ident::QIdent(tok) => {
+                let token: rumoca_core::Token = (&tok.q_ident).into();
+                // The lexer already restricts ASCII, quote and backslash escapes.
+                // Grave accent is the remaining printable non-Q-CHAR (MLS A.1).
+                if token.text.contains('`') {
+                    return Err(semantic_error_from_token(
+                        "Grave accent is not permitted in a quoted identifier",
+                        &token,
+                    ));
+                }
+                if token.text.chars().any(char::is_control) {
+                    return Err(semantic_error_from_token(
+                        "Quoted identifiers require escapes for control characters",
+                        &token,
+                    ));
+                }
+                Ok(canonical_quoted_identifier(token))
+            }
         }
     }
 }
@@ -223,6 +265,7 @@ fn convert_for_indices(
 fn required_for_index_range(
     index: &modelica_grammar_trait::ForIndex,
 ) -> anyhow::Result<rumoca_ir_ast::Expression> {
+    crate::definitions::validate_declared_name(&index.ident)?;
     if let Some(opt) = &index.for_index_opt {
         return Ok((*opt.expression).clone());
     }

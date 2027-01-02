@@ -43,4 +43,10 @@ package Mrp "Modified Rodrigues chart, delta = 4*tan(theta/4)*axis; domain |delt
     // magnitude, so the round-trip domain is the open ball |delta| < 4.
     valid := delta * delta < 16.0;
   end inDomain;
+  annotation(Documentation(info="<html>
+<p>These coordinates are four times the modified Rodrigues parameters used in
+<a href=\"modelica://Rumoca.LieGroups.SO3.Mrp\">Mrp</a>. The scale makes the derivative
+agree with a rotation vector at the origin. Keep the length strictly below 4 to stay
+in the principal chart.</p>
+</html>"));
 end Mrp;

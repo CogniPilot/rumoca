@@ -100,4 +100,9 @@ package RayCoverage "Visible triangle selection and primary sampling for the ray
     v = noEvent(if z >= 0 then y/denominator else (if y < 0 then -1 else 1)*(1-abs(x)/denominator));
     code = noEvent(if sizeL1 > 0 then 1+floor((u+1)*2047.5+0.5)+4096*floor((v+1)*2047.5+0.5) else 0);
   end NormalCode;
+  annotation(Documentation(info="<html>
+<p><code>Grid</code> divides the image into 8 by 8 pixel tiles, rounding partial tiles up.
+Clip segments at the near plane before dividing by depth. Reversed horizontal bounds indicate
+a segment entirely behind that plane.</p>
+</html>"));
 end RayCoverage;

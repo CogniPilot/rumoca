@@ -530,11 +530,54 @@ fn push_joined_string_part(
 
 pub(super) fn symbol_function(symbols: Value, name: Value) -> RenderResult {
     let name = value_to_string(&name);
-    lookup_symbol_value(Some(&symbols), &name).ok_or_else(|| {
+    lookup_indexed_symbol(Some(&symbols), &name)?.ok_or_else(|| {
         render_err(format!(
             "missing emitted symbol for source reference `{name}`"
         ))
     })
+}
+
+/// Build a map once, before any lookup. Only a validated, owned map can
+/// leave this function. A caller's sequence never serves as a search index.
+pub(super) fn symbol_index(rows: Value) -> Result<Value, minijinja::Error> {
+    use minijinja::value::ValueKind;
+    use std::collections::BTreeMap;
+
+    if rows.kind() != ValueKind::Seq {
+        return Err(render_err("symbol_index requires a sequence of pairs"));
+    }
+    let mut index = BTreeMap::<String, String>::new();
+    for row in rows.try_iter()? {
+        if row.kind() != ValueKind::Seq || row.len() != Some(2) {
+            return Err(render_err("expected a [source, spelling] pair"));
+        }
+        let key = symbol_index_field(&row, 0)?;
+        let spelling = symbol_index_field(&row, 1)?;
+        if index.last_key_value().is_some_and(|(last, _)| last >= &key) {
+            return Err(render_err("symbol keys must be strictly increasing"));
+        }
+        index.insert(key, spelling);
+    }
+    Ok(Value::from(index))
+}
+
+fn symbol_index_field(row: &Value, position: usize) -> RenderResult {
+    let value = row.get_item_by_index(position)?;
+    value
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| render_err("symbol keys and spellings must be nonempty strings"))
+}
+
+pub(super) fn lookup_indexed_symbol(
+    index: Option<&Value>,
+    name: &str,
+) -> Result<Option<String>, minijinja::Error> {
+    if index.is_some_and(|v| v.kind() != minijinja::value::ValueKind::Map) {
+        return Err(render_err("expected a symbol map"));
+    }
+    Ok(lookup_symbol_value(index, name))
 }
 
 pub(super) fn lookup_symbol_value(symbols: Option<&Value>, name: &str) -> Option<String> {
@@ -561,11 +604,8 @@ pub(super) fn emitted_variable_symbol(reference: &str, cfg: &ExprConfig) -> Rend
     // legal bare identifier; a dotted one is quoted only when it names a
     // declared variable (not an enumeration literal or type path).
     let generated = symbol.contains('$');
-    if cfg.quote_dotted
-        && !symbol.starts_with('\'')
-        && (generated || (declared && symbol.contains('.')))
-    {
-        return Ok(format!("'{symbol}'"));
+    if cfg.quote_dotted && (generated || (declared && symbol.contains('.'))) {
+        return Ok(super::modelica_flat_name(symbol));
     }
     Ok(symbol)
 }

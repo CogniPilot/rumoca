@@ -313,12 +313,6 @@ impl TryFrom<&modelica_grammar_trait::StoredDefinition> for rumoca_ir_ast::Store
         for class in &ast.stored_definition_list {
             let class_name = &class.class_definition.name.text;
 
-            if rumoca_core::is_predefined_user_redeclaration(class_name) {
-                return Err(semantic_error_from_token(
-                    format!("Cannot redeclare predefined type '{class_name}'"),
-                    &class.class_definition.name,
-                ));
-            }
             if def.classes.contains_key(class_name.as_ref()) {
                 return Err(semantic_error_from_token(
                     format!("Duplicate top-level class definition '{class_name}'"),
@@ -328,6 +322,7 @@ impl TryFrom<&modelica_grammar_trait::StoredDefinition> for rumoca_ir_ast::Store
 
             let mut definition = (*class.class_definition).clone();
             if let Some(prefix) = &class.stored_definition_opt0 {
+                definition.is_final = true;
                 cover_location(&mut definition.location, &prefix.r#final.r#final.location);
             }
             cover_location(&mut definition.location, &class.semicolon.location);
@@ -339,12 +334,39 @@ impl TryFrom<&modelica_grammar_trait::StoredDefinition> for rumoca_ir_ast::Store
                 .as_ref()
                 .map(|w| w.name.clone())
                 .unwrap_or_else(|| rumoca_ir_ast::Name {
+                    resolved_path: Vec::new(),
+                    absolute: false,
                     name: vec![],
                     def_id: None,
                 })
         });
         Ok(def)
     }
+}
+
+/// MLS §2.3.3 restricts declarations, not uses of predefined types.
+pub(crate) fn validate_declared_name(name: &rumoca_core::Token) -> anyhow::Result<()> {
+    if rumoca_core::is_predefined_user_redeclaration(&name.text) {
+        return Err(semantic_error_from_token(
+            format!("Cannot redeclare predefined type '{}'", name.text),
+            name,
+        ));
+    }
+    Ok(())
+}
+
+fn validate_enum_literals(literals: &[rumoca_ir_ast::EnumLiteral]) -> anyhow::Result<()> {
+    let mut names = std::collections::HashSet::with_capacity(literals.len());
+    for literal in literals {
+        validate_declared_name(&literal.ident)?;
+        if !names.insert(&literal.ident.text) {
+            return Err(semantic_error_from_token(
+                format!("Duplicate enumeration literal '{}'", literal.ident.text),
+                &literal.ident,
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_class_restrictions(class_def: &rumoca_ir_ast::ClassDef) -> anyhow::Result<()> {
@@ -624,7 +646,7 @@ fn convert_standard_class_specifier(
         algorithm_keyword: body.algorithm_keyword,
         initial_algorithm_keyword: body.initial_algorithm_keyword,
         end_name_token: Some(spec.ident.clone()),
-        enum_literals: vec![],
+        enumeration: None,
         annotation: body.annotation,
         is_protected: false,
         is_final: false,
@@ -651,6 +673,8 @@ fn convert_extends_class_specifier(
 ) -> Result<rumoca_ir_ast::ClassDef, anyhow::Error> {
     let extends_modifiers = extract_extends_modifiers(&spec.extends_class_specifier_opt);
     let extends_name = rumoca_ir_ast::Name {
+        resolved_path: Vec::new(),
+        absolute: false,
         name: vec![spec.ident.clone()],
         def_id: None,
     };
@@ -698,7 +722,7 @@ fn convert_extends_class_specifier(
         algorithm_keyword: body.algorithm_keyword,
         initial_algorithm_keyword: body.initial_algorithm_keyword,
         end_name_token: Some(spec.ident0.clone()),
-        enum_literals: vec![],
+        enumeration: None,
         annotation: body.annotation,
         is_protected: false,
         is_final: false,
@@ -752,7 +776,12 @@ fn convert_enum_class_specifier(
         algorithm_keyword: None,
         initial_algorithm_keyword: None,
         end_name_token: None,
-        enum_literals,
+        enumeration: Some(match &*enum_spec.enum_class_specifier_group {
+            modelica_grammar_trait::EnumClassSpecifierGroup::Colon(_) => {
+                rumoca_ir_ast::EnumDefinition::Wildcard
+            }
+            _ => rumoca_ir_ast::EnumDefinition::Explicit(enum_literals),
+        }),
         annotation: crate::elements::extract_annotation(&enum_spec.description)?,
         is_protected: false,
         is_final: false,
@@ -775,7 +804,7 @@ fn convert_type_class_specifier(
     type_spec: &modelica_grammar_trait::TypeClassSpecifier,
     ctx: &ClassConversionContext,
 ) -> anyhow::Result<rumoca_ir_ast::ClassDef> {
-    let base_type_name = type_spec.type_specifier.name.clone();
+    let base_type_name = crate::references::type_specifier_name(&type_spec.type_specifier);
     let causality = extract_causality_from_base_prefix(&type_spec.base_prefix);
     let array_subscripts = extract_type_array_subscripts(&type_spec.type_class_specifier_opt);
     let modifications = extract_type_class_mods(&type_spec.type_class_specifier_opt0);
@@ -820,7 +849,7 @@ fn convert_type_class_specifier(
         algorithm_keyword: None,
         initial_algorithm_keyword: None,
         end_name_token: None,
-        enum_literals: vec![],
+        enumeration: None,
         annotation: crate::elements::extract_annotation(&type_spec.description)?,
         is_protected: false,
         is_final: false,
@@ -903,7 +932,7 @@ fn convert_function_partial_class_specifier(
         algorithm_keyword: None,
         initial_algorithm_keyword: None,
         end_name_token: None,
-        enum_literals: vec![],
+        enumeration: None,
         annotation: crate::elements::extract_annotation(&partial_spec.description)?,
         is_protected: false,
         is_final: false,
@@ -942,7 +971,7 @@ fn convert_der_class_specifier(
         )
         .collect();
     let partial_derivative = rumoca_ir_ast::PartialDerivative {
-        function: der_spec.type_specifier.name.clone(),
+        function: crate::references::type_specifier_name(&der_spec.type_specifier),
         inputs,
     };
 
@@ -974,7 +1003,7 @@ fn convert_der_class_specifier(
         algorithm_keyword: None,
         initial_algorithm_keyword: None,
         end_name_token: None,
-        enum_literals: vec![],
+        enumeration: None,
         annotation: crate::elements::extract_annotation(&der_spec.description)?,
         is_protected: false,
         is_final: false,
@@ -1056,6 +1085,10 @@ impl TryFrom<&modelica_grammar_trait::ClassDefinition> for rumoca_ir_ast::ClassD
                 }
             }
         }?;
+        validate_declared_name(&definition.name)?;
+        if let Some(rumoca_ir_ast::EnumDefinition::Explicit(literals)) = &definition.enumeration {
+            validate_enum_literals(literals)?;
+        }
         cover_class_prefixes(&mut definition.location, ast);
         Ok(definition)
     }

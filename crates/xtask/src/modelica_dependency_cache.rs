@@ -1,3 +1,5 @@
+mod verified_source;
+
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::{Args, Subcommand};
 use serde::Deserialize;
@@ -14,7 +16,6 @@ const CMM_KEY: &str = "cmm";
 const OMC_SERVICES_KEY: &str = "omc_services";
 const REVISION_FILE: &str = ".rumoca-source-revision";
 
-mod verified_source;
 pub(crate) use verified_source::{QualifiedSource, qualify_flight_source};
 
 #[derive(Debug, Args, Clone)]

@@ -212,7 +212,7 @@ fn alternate_runtime_keeps_the_primary_model_jacobian_demand() {
     ] {
         let backend = Rc::new(CountingBackend::default());
         let primary = crate::SolveRuntime::new_with_model_owner(
-            crate::SolveRuntimeModel::copied(&model),
+            crate::SolveRuntimeModel::copied(&model).unwrap(),
             Some(backend.clone()),
             request,
         )

@@ -83,4 +83,14 @@ package CurrentSolver "Numerical kernels for the wreck current solver"
     (next, unusedForce, velocity, pressure) = Rumoca.Marine.Propulsion.PropellerFlow.collision(
       incoming, 0, 0, 0, 0, viscosity, smagorinsky, {1,1,1,0,0,0});
   end Cell;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.ShipwreckFlow.CurrentSolver.GridBlocks\">GridBlocks</a>
+describes the wake, hull and local sampling regions in east, north, up metres.
+<a href=\"modelica://RumPakStd.Worlds.Ocean.ShipwreckFlow.CurrentSolver.Cell\">Cell</a>
+advances the lattice calculation using 19 distribution values per cell.</p>
+<p>To combine a local current map with a background velocity, give
+<a href=\"modelica://RumPakStd.Worlds.Ocean.ShipwreckFlow.CurrentSolver.DeltaBlend\">DeltaBlend</a>
+a velocity difference relative to the freestream. At the edge the result is the
+background. One fade width inside, it is the freestream plus the difference, in m/s.</p>
+</html>"));
 end CurrentSolver;

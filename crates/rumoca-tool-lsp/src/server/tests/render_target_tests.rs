@@ -180,3 +180,54 @@ fn rendered_target_content<'a>(response: &'a serde_json::Value, path: &str) -> &
         .and_then(serde_json::Value::as_str)
         .unwrap_or_else(|| panic!("missing rendered content for {path}"))
 }
+
+#[test]
+fn codegen_scenario_materializes_each_profile_and_invalidates_failed_run() {
+    run_async_test(async {
+        let root = new_temp_dir("materialized-codegen-scenario");
+        let model = root.join("M.mo");
+        let valid = "model M Real x(start=1); equation der(x)=-x; end M;";
+        std::fs::write(&model, valid).unwrap();
+        let profiles = [
+            root.join("rumoca-scenario.a.toml"),
+            root.join("rumoca-scenario.b.toml"),
+        ];
+        let config = "[rumoca]\nversion=\"1\"\ntask=\"codegen\"\n[model]\nfile=\"M.mo\"\nname=\"M\"\n[codegen]\ntarget=\"c-ode\"";
+        for scenario in &profiles {
+            std::fs::write(scenario, config).unwrap();
+        }
+        let service = new_test_service();
+        let server = service.inner();
+        let run = |scenario: &Path| {
+            server.execute_command(ExecuteCommandParams {
+                command: "rumoca.workspace.renderTarget".into(),
+                arguments: vec![json!({"uri": Url::from_file_path(scenario).unwrap(),
+                    "model":"M","target":"c-ode","materialize":true})],
+                work_done_progress_params: Default::default(),
+            })
+        };
+        let mut products = Vec::new();
+        for scenario in &profiles {
+            let result = run(scenario).await.unwrap().unwrap();
+            assert_eq!(result["ok"], true, "{result:#?}");
+            let paths: Vec<PathBuf> = serde_json::from_value(result["paths"].clone()).unwrap();
+            assert!(!paths.is_empty() && paths.iter().all(|path| path.is_file()));
+            products.push(paths);
+        }
+        assert_ne!(products[0][0].parent(), products[1][0].parent());
+        let sentinel = products[0][0].parent().unwrap().join("foreign.txt");
+        std::fs::write(&sentinel, "untouched").unwrap();
+        let bad = "model M Real x equation x=1; end M;";
+        std::fs::write(&model, bad).unwrap();
+        server
+            .session
+            .write()
+            .await
+            .update_document(&model.to_string_lossy(), bad);
+        let result = run(&profiles[0]).await.unwrap().unwrap();
+        assert_eq!(result["ok"], false, "{result:#?}");
+        assert!(products[0].iter().all(|path| !path.exists()));
+        assert!(products[1].iter().all(|path| path.exists()));
+        assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "untouched");
+    });
+}

@@ -21,4 +21,9 @@ package Inspection "Inertia and contact geometry for the articulated animal"
     pitch=-tailPitch;
     yaw=heading;
   end TailFrame;
+  annotation(Documentation(info="<html>
+<p><code>TailFrame</code> takes pitch, heading and bank in radians and lever arms in metres.
+It places the tail centre relative to the body centre by joining the two arms at their shared
+hinge.</p>
+</html>"));
 end Inspection;

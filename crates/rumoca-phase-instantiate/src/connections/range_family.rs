@@ -24,15 +24,14 @@ pub(super) fn try_compact_range_subscript_connection(
     context: &ConnectionEval<'_>,
     span: Span,
 ) -> InstantiateResult<Option<ast::InstanceConnection>> {
-    let int_params = &context.integers;
-    let lhs_ranges = compact_connection_ranges(lhs, int_params, prefix).ok_or_else(|| {
+    let lhs_ranges = compact_connection_ranges(lhs, context, prefix).ok_or_else(|| {
         Box::new(InstantiateError::structural_param_error(
             "connection range".to_string(),
             "cannot evaluate connection range subscript".to_string(),
             span,
         ))
     })?;
-    let rhs_ranges = compact_connection_ranges(rhs, int_params, prefix).ok_or_else(|| {
+    let rhs_ranges = compact_connection_ranges(rhs, context, prefix).ok_or_else(|| {
         Box::new(InstantiateError::structural_param_error(
             "connection range".to_string(),
             "cannot evaluate connection range subscript".to_string(),
@@ -144,24 +143,23 @@ fn connection_range_binders(
 
 fn compact_connection_ranges(
     reference: &ast::ComponentReference,
-    int_params: &rustc_hash::FxHashMap<String, i64>,
+    context: &ConnectionEval<'_>,
     prefix: &ast::QualifiedName,
 ) -> Option<Vec<CompactConnectionRange>> {
     let mut found = Vec::new();
     for (part_index, part) in reference.parts.iter().enumerate() {
         for (subscript_index, subscript) in part.subs.as_deref().unwrap_or(&[]).iter().enumerate() {
-            let ast::Subscript::Expression(ast::Expression::Range {
-                start, step, end, ..
-            }) = subscript
+            let ast::Subscript::Expression(range @ ast::Expression::Range { .. }) = subscript
             else {
                 continue;
             };
-            let start = expr_to_i64_with_params(start, int_params, prefix)?;
-            let end = expr_to_i64_with_params(end, int_params, prefix)?;
-            let step = match step {
-                Some(step) => expr_to_i64_with_params(step, int_params, prefix)?,
-                None => 1,
-            };
+            let (start, step, end) = connection_range_bounds(range, context, prefix, &|| {
+                let path = reference.parts[..=part_index]
+                    .iter()
+                    .map(|part| part.ident.text.as_ref())
+                    .collect::<Vec<_>>();
+                (context.extent)(&path, subscript_index)
+            })?;
             let domain = rumoca_core::StructuredIndexDomain {
                 binders: vec![rumoca_core::StructuredIndexBinder {
                     provenance: rumoca_core::IndexBinderProvenance::Generated,
@@ -193,7 +191,6 @@ pub(super) fn range_connection_endpoint_template(
     ranges: &[CompactConnectionRange],
     rank: usize,
 ) -> InstantiateResult<ast::InstanceConnectionEndpoint> {
-    let int_params = &context.integers;
     let mut parts = prefix
         .parts
         .iter()
@@ -223,14 +220,13 @@ pub(super) fn range_connection_endpoint_template(
                     reference.span,
                 )));
             };
-            let value =
-                expr_to_i64_with_params(expression, int_params, prefix).ok_or_else(|| {
-                    Box::new(InstantiateError::structural_param_error(
-                        "connection subscript".to_string(),
-                        format!("cannot evaluate connection subscript `{expression}`"),
-                        reference.span,
-                    ))
-                })?;
+            let value = context.index(expression, prefix).ok_or_else(|| {
+                Box::new(InstantiateError::structural_param_error(
+                    "connection subscript".to_string(),
+                    format!("cannot evaluate connection subscript `{expression}`"),
+                    reference.span,
+                ))
+            })?;
             subscripts.push(rumoca_core::AffineForm::constant(value, rank));
         }
         parts.push((part.ident.text.to_string(), subscripts));
@@ -319,14 +315,14 @@ fn connection_range_affine_form(
     Ok(rumoca_core::AffineForm { constant, coeffs })
 }
 
-/// The number of array dimensions declared on the component `names` reaches
-/// from `components` (a class's effective components), following each part
-/// into its type. None when a part does not resolve.
-pub(crate) fn declared_component_rank(
+/// Use the same resolved component and inherited type axes for colon rank,
+/// implicit range placement and 'end'. No component map is cloned for a root.
+fn with_declared_component<T>(
     tree: &ast::ClassTree,
     components: &IndexMap<String, ast::Component>,
     names: &[&str],
-) -> Option<usize> {
+    f: impl FnOnce(&ast::Component, usize, &[ast::Subscript]) -> Option<T>,
+) -> Option<T> {
     let (last, path) = names.split_last()?;
     let mut nested: Option<IndexMap<String, ast::Component>> = None;
     for name in path {
@@ -347,7 +343,52 @@ pub(crate) fn declared_component_rank(
         component
             .type_def_id
             .and_then(|def_id| tree.get_class_by_def_id(def_id)),
-    )
-    .len();
-    Some(own + alias)
+    );
+    f(component, own, &alias)
+}
+
+pub(crate) fn declared_component_rank(
+    tree: &ast::ClassTree,
+    components: &IndexMap<String, ast::Component>,
+    names: &[&str],
+) -> Option<usize> {
+    with_declared_component(tree, components, names, |_, own, alias| {
+        Some(own + alias.len())
+    })
+}
+
+pub(crate) fn declared_component_extent(
+    tree: &ast::ClassTree,
+    components: &IndexMap<String, ast::Component>,
+    names: &[&str],
+    axis: usize,
+    integer: &dyn Fn(&ast::Expression) -> Option<i64>,
+) -> Option<i64> {
+    with_declared_component(tree, components, names, |component, own, alias| {
+        let dimension = if axis < own {
+            if component.shape_expr.is_empty() {
+                return i64::try_from(*component.shape.get(axis)?).ok();
+            }
+            component.shape_expr.get(axis)?
+        } else {
+            alias.get(axis - own)?
+        };
+        let ast::Subscript::Expression(expr) = dimension else {
+            return None;
+        };
+        // A nested symbolic dimension is written in another occurrence.
+        // Without its environment only an explicit extent is authoritative.
+        if names.len() > 1 || axis >= own {
+            let ast::Expression::Terminal {
+                terminal_type: ast::TerminalType::UnsignedInteger,
+                token,
+                ..
+            } = expr
+            else {
+                return None;
+            };
+            return token.text.parse().ok();
+        }
+        integer(expr).filter(|value| *value >= 0)
+    })
 }

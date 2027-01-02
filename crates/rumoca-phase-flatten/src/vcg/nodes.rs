@@ -1,7 +1,7 @@
 //! Shared identity for overconstrained graph declarations and queries.
 use rumoca_ir_ast as ast;
 
-use super::{Context, FlattenError, VcgPreScanData, get_connections_func};
+use super::{Context, FlattenError, VcgPreScanData};
 use crate::connections_builtin::extract_potential_root_priority;
 use crate::equations::format_component_ref_part;
 
@@ -28,12 +28,12 @@ pub(super) fn collect_vcg_from_function_call(
     prefix: &ast::QualifiedName,
     data: &mut VcgPreScanData,
 ) -> Result<(), FlattenError> {
-    let Some((parent, func)) = get_connections_func(comp) else {
+    let Some(func) = ctx
+        .predefined_intrinsics
+        .graph_operator(comp.target_def_id())
+    else {
         return Ok(());
     };
-    if parent != "Connections" {
-        return Ok(());
-    }
 
     match func {
         "root" => {

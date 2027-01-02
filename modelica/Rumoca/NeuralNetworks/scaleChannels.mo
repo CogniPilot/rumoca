@@ -12,4 +12,9 @@ algorithm
       end for;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>The length of <code>scale</code> must equal the last image dimension. The same weights
+apply at every pixel. For two channels, <code>{1,0}</code> preserves the first plane and zeros
+the second.</p>
+</html>"));
 end scaleChannels;

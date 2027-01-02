@@ -1,12 +1,10 @@
 # Driving a Session over stdio
 
-`rumoca sim --serve-stdio` runs one simulation session as a child process that
-an external program steers: set inputs, advance time, read values, repeat. It is
-the entry point for co-simulation masters, hardware-in-the-loop harnesses, and
-controllers written in another language. The session uses the real solver (the
-same one batch `sim` selects), so events, tolerances, and step control behave as
-in a batch run. The mode is headless: there is no viewer and no network
-listener.
+A controller can run Rumoca as a child process, send inputs, advance
+time and read the results over standard input and output. This needs
+no viewer or network listener. Save the [plant below](#closed-loop-with-an-external-controller)
+as `Plant.mo` first. The following command prints a greeting and waits
+for input. Send `{"command":"close"}` on its own line to exit.
 
 ```bash
 rumoca sim --serve-stdio Plant.mo -m Plant --input u=0
@@ -121,7 +119,8 @@ stays usable. `code` is a stable diagnostic code:
 
 ### Closed loop with an external controller
 
-Given `Plant.mo`:
+Save this as `Plant.mo`. For the controller, use Python 3.7 or later
+with `rumoca` on your path. No third-party Python packages are needed.
 
 ```modelica
 model Plant
@@ -132,7 +131,8 @@ equation
 end Plant;
 ```
 
-A proportional controller
+Save the script below as `controller.py` and run `python3 controller.py`
+from the same directory. A proportional controller
 `u = 0.8*(setpoint - y)` that lives in the controlling process closes the loop
 through `get`, `set_input`, and `step`:
 
@@ -158,3 +158,9 @@ for _ in range(10):
 print(call(command="get", name="y")["value"])  # 0.6143..., approaching 8/13
 call(command="close")
 ```
+
+Expect about **0.6143** after ten steps of 0.1 s each. With input held
+constant during a step, the exact update is
+`y_next = exp(-0.2) y + 2 (1 - exp(-0.2)) u`.
+Substituting the controller law gives a steady value of `8/13`. The
+proportional controller needs a nonzero error to sustain a nonzero input.

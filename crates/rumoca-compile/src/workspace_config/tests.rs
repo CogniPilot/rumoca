@@ -175,3 +175,88 @@ fn normalized_path(path: impl AsRef<Path>) -> String {
 fn write_workspace_config(dir: &Path, text: &str) {
     fs::write(dir.join(WORKSPACE_CONFIG_FILE_NAME), text).expect("write workspace config");
 }
+
+#[test]
+fn source_plan_keeps_declared_exclusion_catalog_separate_from_selected_roots() {
+    let root = Path::new("");
+    let files = [
+        ("rumoca-workspace.toml", "source_roots=[\"vendor/A\"]\n[source_root_scopes.\"examples/a\"]\nsource_roots=[\"vendor/B\"]"),
+        ("examples/isolated/rumoca-workspace.toml", "replace_source_roots=true"),
+        ("examples/isolated/rumoca-scenario.work.toml", "source_roots=[\"library/C\"]\n[rumoca]\nversion=\"1\"\ntask=\"simulate\"\n[model]\nname=\"M\""),
+        ("examples/invalid/rumoca-workspace.toml", "source_roots=[\"ordinary/local\"\n"),
+    ].into_iter().map(|(path,text)| (PathBuf::from(path), text.to_string())).collect::<Vec<_>>();
+    let isolated =
+        workspace_source_plan_from_files(root, Path::new("examples/isolated/M.mo"), &files)
+            .unwrap();
+    assert!(isolated.effective_source_root_paths.is_empty());
+    assert_eq!(
+        isolated.declared_source_root_paths,
+        ["vendor/A", "vendor/B", "examples/isolated/library/C"]
+    );
+    let selected = workspace_source_plan_from_files(
+        root,
+        Path::new("examples/isolated/rumoca-scenario.work.toml"),
+        &files,
+    )
+    .unwrap();
+    assert_eq!(
+        selected.effective_source_root_paths,
+        ["examples/isolated/library/C"]
+    );
+    let sibling =
+        workspace_source_plan_from_files(root, Path::new("examples/a/M.mo"), &files).unwrap();
+    assert_eq!(
+        sibling.effective_source_root_paths,
+        ["vendor/A", "vendor/B"]
+    );
+}
+
+#[test]
+fn virtual_scope_matches_lexical_paths_by_component() {
+    for scope in ["a", "./a", "p/../a", "."] {
+        let files = [(
+            PathBuf::from("rumoca-workspace.toml"),
+            format!(
+                r#"[source_root_scopes."{scope}"]
+source_roots=["lib"]"#
+            ),
+        )];
+        let paths = |focus: &str| {
+            workspace_source_plan_from_files(Path::new(""), Path::new(focus), &files)
+                .unwrap()
+                .effective_source_root_paths
+        };
+        assert_eq!(paths("a/Main.mo"), ["lib"], "{scope}");
+        assert_eq!(paths("ab/Main.mo").is_empty(), scope != ".", "{scope}");
+    }
+}
+
+#[test]
+fn selected_scenario_appends_once_even_if_a_sibling_declared_its_root_first() {
+    let scenario = |name: &str, roots: &str| {
+        (
+            PathBuf::from(format!("rumoca-scenario.{name}.toml")),
+            format!(
+                "source_roots=[{roots}]\n[rumoca]\nversion=\"1\"\ntask=\"simulate\"\n[model]\nname=\"M\""
+            ),
+        )
+    };
+    let files = [
+        (
+            PathBuf::from("rumoca-workspace.toml"),
+            "source_roots=['common']".to_owned(),
+        ),
+        scenario("other", "'shared','other'"),
+        scenario("active", "'shared','common','local'"),
+    ];
+    let plan = workspace_source_plan_from_files(Path::new(""), &files[2].0, &files).unwrap();
+    assert_eq!(plan.workspace_source_root_paths, ["common"]);
+    assert_eq!(
+        plan.effective_source_root_paths,
+        ["common", "shared", "local"]
+    );
+    assert_eq!(
+        plan.declared_source_root_paths,
+        ["common", "shared", "other", "local"]
+    );
+}

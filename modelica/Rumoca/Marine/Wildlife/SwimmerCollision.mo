@@ -38,4 +38,11 @@ package SwimmerCollision "MultiBodyLie shapes in the whale's articulated body fr
   algorithm
     T:=axisRotationT(1,roll)*axisRotationT(2,-pitch)*axisRotationT(3,yaw);
   end worldFrame;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Marine.Wildlife.SwimmerCollision.whale\">whale</a> to
+express the collision shapes in the articulated body's frames. Each of the seven rows
+contains a shape kind, local origin, shape-to-body rotation stored by rows and size.
+Transform local geometry into a common frame before comparing points on different body
+segments.</p>
+</html>"));
 end SwimmerCollision;

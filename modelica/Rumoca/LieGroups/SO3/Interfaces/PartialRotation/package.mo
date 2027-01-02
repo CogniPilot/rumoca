@@ -63,4 +63,10 @@ partial package PartialRotation
     relative := product(actual, inverse(reference));
     tangent := log_map(relative);
   end rightInvariantError;
+  annotation(Documentation(info="<html>
+<p>Implement the orientation record, group operations, logarithm, exponential and matrix
+conversions as a set. The inherited left-invariant error takes the logarithm of
+inverse reference times actual, in reference coordinates. Reversing those factors
+gives the spatial right-invariant error.</p>
+</html>"));
 end PartialRotation;

@@ -30,4 +30,13 @@ package TwistWires "Lateral commands to the eight trailing-edge wires on the Auc
       air[i,:]:=jet*direction(.25*(corners[i,1,3]+corners[i,2,3]+corners[i,3,3]+corners[i,4,3]),wire);
     end for;
   end panelAir;
+  annotation(Documentation(info="<html>
+<p>Specify eight lateral offsets in metres from the bottom wire to the top.
+<a href=\"modelica://RumPakStd.Worlds.AucklandTwistedWindTunnel.TwistWires.displacement\">displacement</a>
+interpolates every 0.5 m from 0 to 3.5 m and holds the end values outside this range.
+The vane chord is 0.60 m.</p>
+<p><a href=\"modelica://RumPakStd.Worlds.AucklandTwistedWindTunnel.TwistWires.panelAir\">panelAir</a>
+evaluates the jet at the mean height of each panel's four corners. With all offsets
+zero each row is <code>{jet,0,0}</code>.</p>
+</html>"));
 end TwistWires;

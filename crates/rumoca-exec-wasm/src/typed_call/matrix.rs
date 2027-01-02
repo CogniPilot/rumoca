@@ -34,6 +34,9 @@ impl Emitter<'_> {
         let left = self.reg(lhs);
         let right = self.reg(rhs);
         let output = self.reg(destination);
+        if columns == 0 {
+            return Ok(());
+        }
         let rows = output.bytes / 8 / columns;
         // Output axes 0 (row) and 1 (column); the summed axis is axis 2.
         self.cells_shaped(&[rows, columns], |e| {
@@ -50,7 +53,7 @@ impl Emitter<'_> {
             e.cell_address(output);
             e.push(I::LocalGet(8));
             e.push(I::F64Store(CELL));
-        });
+        })?;
         Ok(())
     }
 

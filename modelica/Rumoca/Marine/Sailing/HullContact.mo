@@ -255,4 +255,13 @@ package HullContact "Hull sections and pair contact in a common ENU frame"
       end if;
     end for;
   end contactWrench;
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.Marine.Sailing.HullContact.contactWrench\">contactWrench</a>
+for horizontal contact between sampled hulls in a common east, north, up frame. The
+three loads are east force, north force and yaw moment. The tilt inputs default to
+zero for both the subject and nearby hulls.</p>
+<p>For contact above the deck between the sailing rigs, see
+<a href=\"modelica://Rumoca.Marine.Sailing.RigContact\">RigContact</a>.</p>
+</html>"));
 end HullContact;

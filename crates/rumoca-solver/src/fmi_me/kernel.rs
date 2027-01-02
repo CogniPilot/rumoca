@@ -340,6 +340,7 @@ pub(crate) struct MeKernelSnapshot {
     frozen_indicator_positive: Vec<bool>,
     pending_event_pre_y: Option<SharedCoordinates>,
     pending_event_pre_p: Option<SharedCoordinates>,
+    event_entry_left: Option<(f64, Vec<f64>)>,
     boundary_event_pre_y: Option<SharedCoordinates>,
     boundary_event_pre_p: Option<SharedCoordinates>,
     solver_y_guess: SharedCoordinates,
@@ -611,6 +612,29 @@ impl SolveMeKernel {
     pub(crate) fn update_discrete_states(&mut self) -> Result<MeDiscreteStates, MeError> {
         self.require_lifecycle_transition(MeLifecycleCommand::UpdateDiscreteStates)
             .map_err(|error| error.at_stage(MeStage::EventIteration))?;
+        // The event-entry checkpoint is separate from the input-write or
+        // integrator-step checkpoint: neither owns this pending event's
+        // internal transaction. No snapshot is taken on ordinary continuous
+        // steps or per event-iteration pass.
+        let checkpoint = self.fmu_state()?;
+        match self.update_discrete_states_in_scope() {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                if let Err(restore) = self.reset_to_fmu_state(&checkpoint) {
+                    // An incomplete restore cannot grant another event or
+                    // continuous-time transition. A valid external snapshot
+                    // may still recover the component.
+                    self.lifecycle.restore(MeState::Terminated);
+                    return Err(contract(format!(
+                        "event failed: {error}; rollback failed: {restore}"
+                    )));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn update_discrete_states_in_scope(&mut self) -> Result<MeDiscreteStates, MeError> {
         let result = if self.initial_event_pending {
             self.run_initial_event_boundary()
                 .map_err(|error| error.at_stage(MeStage::Initialization))
@@ -1416,6 +1440,11 @@ impl SolveMeKernel {
                 frozen_indicator_positive: snapshot_values(&self.frozen_indicator_positive)?,
                 pending_event_pre_y: self.pending_event_pre_y.clone(),
                 pending_event_pre_p: self.pending_event_pre_p.clone(),
+                event_entry_left: self
+                    .event_entry_left
+                    .as_ref()
+                    .map(|(time, values)| snapshot_values(values).map(|values| (*time, values)))
+                    .transpose()?,
                 boundary_event_pre_y: self.boundary_event_pre_y.clone(),
                 boundary_event_pre_p: self.boundary_event_pre_p.clone(),
                 solver_y_guess: self.solver_y_guess.snapshot(),
@@ -1483,6 +1512,7 @@ impl SolveMeKernel {
             .clone_from(&state.pending_event_pre_y);
         self.pending_event_pre_p
             .clone_from(&state.pending_event_pre_p);
+        self.event_entry_left.clone_from(&state.event_entry_left);
         self.boundary_event_pre_y
             .clone_from(&state.boundary_event_pre_y);
         self.boundary_event_pre_p

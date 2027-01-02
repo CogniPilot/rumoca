@@ -3,7 +3,7 @@
 pub mod akima;
 mod rows;
 
-pub use rows::TableRows;
+pub use rows::{TableRows, validate_table_catalog};
 
 use crate::{ExternalTableData, TableAxis};
 

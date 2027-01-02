@@ -428,4 +428,9 @@ package RasterMaterial "Visible surfaces, illumination and weather at raster sam
     blue=0.83;
     alpha=opacity;
   end PrecipitationColor;
+  annotation(Documentation(info="<html>
+<p>Use <code>RasterPosition</code> when small geometry is far from the world origin. The view
+calculation subtracts the eye position and its low-order remainder separately before adding
+the local offset.</p>
+</html>"));
 end RasterMaterial;

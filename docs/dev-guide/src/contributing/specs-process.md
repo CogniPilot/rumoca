@@ -29,8 +29,9 @@ explains how specs themselves work.
 
 ## Working With Specs
 
-- Active specs (`ACCEPTED`/`REFERENCE`) are mandatory; archived ones are
-  history.
+- Follow `ACCEPTED` rules and the `REFERENCE` rows they cite. A proposal
+  awaits a vote. A draft can describe future work. Neither status
+  demonstrates that a feature works in the current compiler.
 - If a change you want violates a spec, **propose the spec change first**
   — architecture tests enforce important boundaries, and bypassing a test
   is never the move.
@@ -46,7 +47,7 @@ These recur in review and each traces to a spec:
 
 - Prefer the correct long-term fix over a short-term hack; fix root causes
   in the owning phase rather than weakening checks downstream.
-- No `clippy` `allow` attributes; address the lint.
+- Address Clippy findings at their source. [SPEC_0021](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0021_CODE_COMPLEXITY.md#exceptions) defines the narrow exception process.
 - No behavior-changing `RUMOCA_*` environment variables — knobs are
   documented CLI flags or config keys.
 - Debugging is `tracing`-based, not `eprintln!` behind env vars.

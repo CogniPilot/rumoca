@@ -11,4 +11,10 @@ equation
   (px,vx)=Rumoca.Astronomy.spkType2Axis(x,radius,coefficients,1);
   (py,vy)=Rumoca.Astronomy.spkType2Axis(x,radius,coefficients,2);
   (pz,vz)=Rumoca.Astronomy.spkType2Axis(x,radius,coefficients,3);
+  annotation(Documentation(info="<html>
+<p>Supply three rows of coefficients in kilometres, starting at degree zero. Pad higher
+degrees with zeros to reach 14 columns. Use TDB seconds from J2000 and a positive
+record half-duration. Select a record covering the query time before evaluating.
+Outputs are in metres and metres per second.</p>
+</html>"));
 end PlanetQuery;

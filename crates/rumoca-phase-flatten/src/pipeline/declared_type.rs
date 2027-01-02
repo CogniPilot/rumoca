@@ -49,7 +49,7 @@ impl DeclaredType {
             let [extend] = class.extends.as_slice() else {
                 return Self::Other;
             };
-            if !class.enum_literals.is_empty() || seen.contains(&declared) {
+            if class.is_enumeration() || seen.contains(&declared) {
                 return Self::Other;
             }
             seen.push(declared);

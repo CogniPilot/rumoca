@@ -24,4 +24,5 @@ equation
     displacement[e+1] = displacement[e] + rotation[e]*length[e] + (moment[e+1]*length[e]^2/2
       + shear[e+1]*length[e]^3/3 + distributedLoad*length[e]^4/8)/rigidity;
   end for;
+  annotation(Documentation(info="<html><p>Apply a tip force in newtons or a uniform load in newtons per metre to a clamped beam. The length array sets the mesh, starting at the clamp. With the default tip load alone, the last displacement is about 1.143 mm. This static example needs no external library.</p></html>"));
 end ACA01Guide;

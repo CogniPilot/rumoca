@@ -196,4 +196,8 @@ package VehicleFleet "Kinematic car actors and parked instances in a shared road
     height=h;
     depth=noEvent(if d<0 then -d*run else d);
   end Fitting;
+  annotation(Documentation(info="<html>
+<p><code>RunningGear</code> maps a style code to axle positions and body half dimensions in
+metres. Style 0 selects a sedan with half width 0.91 m, giving a full width of 1.82 m.</p>
+</html>"));
 end VehicleFleet;

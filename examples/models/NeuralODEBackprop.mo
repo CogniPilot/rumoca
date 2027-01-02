@@ -148,10 +148,12 @@ equation
     end for;
   end for;
 
-  annotation(experiment(StopTime = 8.0, Interval = 0.05, Solver = "rk-like"));
+  annotation(experiment(StopTime = 8.0, Interval = 0.05, Solver = "rk-like"),
+    Documentation(info="<html><p>The weights and biases evolve by continuous gradient descent. Follow the loss as a batch of eight points rotates through the target spiral field. The learningRate sets the update gain, independently of the simulation output interval.</p></html>"));
 end NeuralODEBackprop;
 
 model NeuralODEBackprop1k
   extends NeuralODEBackprop(nHidden = 30);
-  annotation(experiment(StopTime = 0.2, Interval = 0.02, Solver = "rk-like"));
+  annotation(experiment(StopTime = 0.2, Interval = 0.02, Solver = "rk-like"),
+    Documentation(info="<html><p>This short training example increases the hidden width to 30, giving 1,082 trainable states. Compare with NeuralODEBackprop over the same time span to study the effect of width.</p></html>"));
 end NeuralODEBackprop1k;

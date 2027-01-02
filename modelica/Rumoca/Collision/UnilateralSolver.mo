@@ -125,6 +125,12 @@ package UnilateralSolver "Newton solve for coupled contact and dry friction rows
       mass, jacobian, regularization, reference, free, tolerance, maxIterations,
       frictionLimit, if warmSelected then warmAcceleration else free,
       lineSearchTolerance, scaledTolerance, activeRows);
+    annotation(Documentation(info="<html>
+<p>Keep each row's regularization, reference acceleration and friction limit in the same
+order as the Jacobian. The default budget is 24 Newton steps. The returned
+<code>steps</code> counts accepted steps and excludes trial evaluations inside the
+line search.</p>
+</html>"));
   end solveWithStatistics;
 
 protected
@@ -729,4 +735,12 @@ protected
     end for;
   end solveFactored;
 
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.Collision.UnilateralSolver.solveWithStatistics\">solveWithStatistics</a>
+to inspect both constraint forces and the number of accepted Newton steps. Supply a
+symmetric positive-definite generalized mass matrix, a row Jacobian, positive
+regularization and the acceleration without constraints. Check <code>converged</code>
+separately from the step count.</p>
+</html>"));
 end UnilateralSolver;

@@ -69,6 +69,15 @@ package Ascent "Reduced-order foot placement curriculum for a straight flight"
     (mu,value,hidden):=PPO.policy(weights,features,2,6);
     action:=mu+PPO.exploration*noise;
     result:={action[1],action[2],PPO.logProbability(action,mu),value};
+    annotation(Documentation(info="<html>
+<p>Use a 75-entry weight vector with the eight observations from
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Ascent.observe\">observe</a>. Set
+<code>noise={0,0}</code> for the policy mean, or supply two noise values for
+exploration. Reuse those values to repeat a sample with the same weights and features.</p>
+<p>The four results are two actions, their log probability and the value estimate. Retain
+all four when passing the sample to
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Ascent.gradient\">gradient</a>.</p>
+</html>"));
   end act;
 
   function gradient
@@ -106,4 +115,15 @@ package Ascent "Reduced-order foot placement curriculum for a straight flight"
     result:=Adam.advance(param[1],min(1,max(-1,g)),param[2],param[3],rate,.9,.999,1e-6,
       {1-.9^step,1-.999^step});
   end update;
+  annotation(Documentation(info="<html>
+<p>Try one reduced-order stair step by passing a lane and a nine-entry state to
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Ascent.observe\">observe</a>, then
+the eight features to
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Ascent.act\">act</a>. Give its first
+two outputs to
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Ascent.stride\">stride</a> as the
+propulsive acceleration adjustment and swing height.</p>
+<p>The lane stores step count, tread, rise and starting distance. Keep it fixed when
+comparing the same policy across different exploration samples.</p>
+</html>"));
 end Ascent;

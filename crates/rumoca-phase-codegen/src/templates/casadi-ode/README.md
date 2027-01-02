@@ -49,3 +49,13 @@ choose an optimizer.
 rumoca compile Plant.mo --model Plant --target casadi-ode --output generated
 python generated/Plant_casadi_ode.py
 ```
+
+### Numerical linear solves
+
+The MX graph checks both full operands before the solve and the full result
+before extracting a component. Numeric evaluation through CasADi raises
+`RuntimeError` on failure. Nonfinite failures carry `LinearSolve.NonFinite`
+and the offending role. Native solver failures keep CasADi's diagnostic.
+The guarantee concerns evaluation of the issued graph, including its
+serialized form. A downstream transformation that removes assertions
+requires its own validation.

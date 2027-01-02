@@ -38,10 +38,17 @@
 
 mod array_expansion;
 mod attributes;
+mod component;
 mod component_loop;
 mod component_provenance;
 mod component_redeclarations;
 mod conditional_components;
+#[cfg(test)]
+mod conditional_outer_tests;
+#[cfg(test)]
+mod conditional_scope_tests;
+#[cfg(test)]
+mod connection_index_tests;
 mod connections;
 mod dims;
 mod entry;
@@ -60,6 +67,8 @@ mod plug_compat;
 mod scope_paths;
 mod source_scope;
 mod templates;
+#[cfg(test)]
+mod tests;
 mod traversal_adapter;
 mod type_lookup;
 mod type_overrides;
@@ -86,14 +95,14 @@ use rumoca_ir_ast::AstIndexMap as IndexMap;
 use rumoca_phase_resolve::ResolvedTree;
 
 use array_expansion::{ArrayExpansionScope, expand_array_component};
+#[cfg(test)]
 use attributes::*;
-use component_loop::{
-    ComponentImports, component_flow_stream, component_type_id, instantiate_effective_components,
-};
+#[cfg(test)]
+use component::prepare_component_binding_info;
+use component::{ComponentInstantiationScope, instantiate_component};
+use component_loop::{ComponentImports, instantiate_effective_components};
 use conditional_components::{ConditionScope, mark_disabled_component_if_needed};
-use dims::{
-    qualify_shape_subscripts_imports, resolve_component_dimensions, resolve_type_alias_dimensions,
-};
+use dims::qualify_shape_subscripts_imports;
 use evaluate_annotation::{EvaluateMark, evaluate_annotation};
 #[cfg(test)]
 pub(crate) use inner_outer::inner_visible_to_outer;
@@ -104,15 +113,7 @@ use instance_sections::{
     algorithms_to_instance, equations_to_instance_cloned,
     equations_to_instance_without_connections, parameter_branch_selections,
 };
-use mod_env::{
-    PopulateModEnvInput, RecordBindingProjection, class_type_overrides,
-    populate_modification_environment, propagate_record_binding_to_fields,
-};
-use nested_scope::{
-    NestedClassTypeSelection, collect_shifted_parent_mod_keys, collect_targeted_mod_keys,
-    prepare_nested_class_modifiers, resolve_component_nested_type_overrides,
-    retained_field_modifiers, shift_modifications_down,
-};
+use mod_env::class_type_overrides;
 use package_constant_imports::{
     resolved_imports_with_active_package_constants,
     resolved_imports_with_enclosing_package_constants,
@@ -123,8 +124,6 @@ use source_scope::{
     expression_source_scope, register_zero_sized_array_component,
 };
 use templates::get_or_compute_template;
-#[cfg(test)]
-use type_lookup::is_type_compatible;
 use type_lookup::{
     TypeInfo, is_type_compatible_with_def_id, lookup_type_info, resolve_primitive_type_id,
 };
@@ -146,7 +145,6 @@ pub use inheritance::{
 };
 pub use templates::{ClassTemplate, ClassTemplateCache};
 pub use written_levels::StartSource;
-use written_levels::{WrittenValues, written_levels};
 
 /// Extracted attribute values from a component's modifications.
 #[derive(Debug, Clone, Default)]
@@ -923,13 +921,25 @@ fn extract_instance_connections(
     };
     let rank =
         |names: &[&str]| connections::declared_component_rank(tree, effective_components, names);
+    let integer = |expression: &ast::Expression| {
+        rumoca_eval_ast::eval_instantiate::try_eval_integer_expr(&eval, expression)
+    };
     connections::extract_connections_with_evaluator(
         equations,
         prefix,
         params,
         &tree.source_map,
-        &|expression| rumoca_eval_ast::eval_instantiate::try_eval_integer_expr(&eval, expression),
+        &integer,
         &rank,
+        &|names, axis| {
+            connections::declared_component_extent(
+                tree,
+                effective_components,
+                names,
+                axis,
+                &integer,
+            )
+        },
     )
 }
 
@@ -949,11 +959,9 @@ fn instantiate_class(
         let instance_id = reserved_instance_id.unwrap_or_else(|| overlay.alloc_id());
         let qualified_name = ctx.current_path();
         ctx.open_body(ast::BodyId(instance_id), qualified_name.clone());
-        // Get or compute the class template (cached to avoid recomputing inheritance)
-        // For example, if we have `Resistor r[100]`, we compute the template once and
-        // reuse it for all 100 instances, only applying per-instance modifications.
+        // Instances share inherited declarations. Apply each instance's
+        // redeclarations without changing the template seen by its siblings.
         let template = get_or_compute_template(tree, class, &mut ctx.template_cache)?;
-        // Borrow cached template structures directly to avoid per-instance deep clones.
         let effective_components = ctx
             .component_redeclarations
             .apply(&template.effective_components);
@@ -1075,7 +1083,7 @@ fn instantiate_class(
             resolved_imports,
             parameter_branch_selections: sections.parameter_branch_selections,
         };
-        overlay.add_class(class_data);
+        overlay.add_class_with_selections(class_data, sections.connection_selections);
 
         Ok(())
     })();
@@ -1085,6 +1093,7 @@ fn instantiate_class(
 
 /// Instance-tree sections converted from one class template.
 struct ClassSections {
+    connection_selections: Vec<ast::ComponentReference>,
     equations: Vec<ast::InstanceEquation>,
     parameter_branch_selections: Vec<ast::InstanceBranchSelection>,
     initial_equations: Vec<ast::InstanceEquation>,
@@ -1110,6 +1119,7 @@ fn class_instance_sections(
         resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths),
     };
     // Convert regular equations in one pass without intermediate equation vectors.
+    let mut connection_selections = Vec::new();
     let mut sections = ClassSections {
         parameter_branch_selections: parameter_branch_selections(
             &template.effective_equations,
@@ -1131,7 +1141,9 @@ fn class_instance_sections(
             qualified_name,
             source_map,
             Some(&eval_ctx),
+            &mut connection_selections,
         )?,
+        connection_selections,
         initial_equations: equations_to_instance_cloned(
             ctx,
             &template.initial_equations,
@@ -1181,795 +1193,3 @@ fn resolve_dynamic_section_targets(
     }
     batch.finish(())
 }
-
-struct InstanceDataBuild<'a> {
-    instance_id: rumoca_core::InstanceId,
-    owner_class_id: Option<rumoca_core::InstanceId>,
-    qualified_name: ast::QualifiedName,
-    dims: Vec<i64>,
-    dims_expr: Vec<rumoca_ir_ast::Subscript>,
-    type_name: String,
-    type_def_id: Option<DefId>,
-    type_reference_root_def_id: Option<DefId>,
-    type_package_origin: Option<ast::instance::TypePackageOrigin>,
-    declaration_source_scope: Option<rumoca_core::DefId>,
-    class_overrides: ast::ClassOverrideMap,
-    has_forwarding_class_redeclare: bool,
-    effective_variability: rumoca_core::Variability,
-    causality: rumoca_core::Causality,
-    flow: bool,
-    stream: bool,
-    attrs: ExtractedAttributes,
-    binding: Option<ast::Expression>,
-    binding_source: Option<ast::Expression>,
-    binding_source_scope: Option<ast::SourceScope>,
-    binding_from_modification: bool,
-    type_id: TypeId,
-    is_primitive: bool,
-    is_discrete_type: bool,
-    evaluate: EvaluateMark,
-    is_final: bool,
-    source_map: &'a rumoca_core::SourceMap,
-    ctx: &'a InstantiateContext,
-    comp: &'a ast::Component,
-    class_def: Option<&'a ast::ClassDef>,
-}
-
-fn build_instance_data(
-    args: InstanceDataBuild<'_>,
-) -> InstantiateResult<(
-    ast::InstanceData,
-    Option<ast::Expression>,
-    Option<ast::Expression>,
-)> {
-    let binding_for_record_expansion = args.binding.clone();
-    let binding_source_for_record_expansion = args.binding_source.clone();
-    let component_span = location_to_span(
-        &args.comp.location,
-        args.source_map,
-        "instance component reference",
-    )?;
-    let component_ref = args
-        .ctx
-        .current_component_reference(require_component_ref_provenance(
-            component_span,
-            "instance component reference",
-        )?)
-        .map_err(|_| {
-            Box::new(InstantiateError::missing_resolved_identity(
-                args.qualified_name.to_flat_string(),
-                component_span,
-            ))
-        })?;
-    let (start_origin, binding_level) = written_levels(
-        &args.qualified_name,
-        WrittenValues::of(&args.attrs, args.binding.as_ref()),
-    );
-    let instance_data = ast::InstanceData {
-        instance_id: args.instance_id,
-        owner_class_id: args.owner_class_id,
-        component_ref: Some(component_ref),
-        qualified_name: args.qualified_name,
-        source_location: args.comp.location.clone(),
-        dims: args.dims,
-        dims_expr: args.dims_expr,
-        type_id: args.type_id,
-        type_name: args.type_name,
-        // Keep partial first-segment anchors (e.g. `Medium` in
-        // `Medium.AbsolutePressure`) so instanced typecheck can resolve dotted
-        // type names using lexical package anchors.
-        type_def_id: args.type_def_id.or(args.comp.type_name.def_id),
-        type_reference_root_def_id: args.type_reference_root_def_id,
-        type_package_origin: args.type_package_origin,
-        declaration_source_scope: args.declaration_source_scope,
-        class_overrides: args.class_overrides,
-        has_forwarding_class_redeclare: args.has_forwarding_class_redeclare,
-        has_unapplied_redeclare: args.ctx.has_unapplied_redeclare
-            || component_redeclarations::has_unapplied_redeclare(args.comp),
-        // Type prefixes (MLS §4.4.2, SPEC_0022 §3.19-3.20)
-        variability: args.effective_variability.clone(),
-        causality: args.causality.clone(),
-        flow: args.flow,
-        stream: args.stream,
-        // Attributes
-        start_origin,
-        start: args.attrs.start,
-        fixed: args.attrs.fixed,
-        min: args.attrs.min,
-        max: args.attrs.max,
-        nominal: args.attrs.nominal,
-        attribute_ranks: args.attrs.ranks,
-        quantity: args.attrs.quantity,
-        unit: args.attrs.unit,
-        display_unit: args.attrs.display_unit,
-        description: description_tokens_to_string(&args.comp.description),
-        state_select: args.attrs.state_select,
-        binding_level,
-        binding: args.binding,
-        binding_source: args.binding_source,
-        binding_source_scope: args.binding_source_scope,
-        attribute_source_scopes: args.attrs.source_scopes,
-        binding_from_modification: args.binding_from_modification,
-        is_primitive: args.is_primitive,
-        is_discrete_type: args.is_discrete_type,
-        from_expandable_connector: args.ctx.is_in_expandable_connector(),
-        evaluate: args.evaluate.evaluates(),
-        evaluate_refused: args.evaluate.refused(),
-        is_final: args.is_final,
-        is_overconstrained: args.ctx.is_in_overconstrained(),
-        is_protected: args.comp.is_protected || args.ctx.is_in_protected(),
-        is_connector_type: args
-            .class_def
-            .map(|c| matches!(c.class_type, rumoca_core::ClassType::Connector))
-            .unwrap_or(false),
-        is_expandable_connector_type: args.class_def.is_some_and(|class| class.expandable),
-        oc_record_path: if args.ctx.is_in_overconstrained() {
-            args.ctx.overconstrained_record_path()
-        } else {
-            None
-        },
-        oc_eq_constraint_size: args.ctx.overconstrained_eq_size(),
-    };
-
-    Ok((
-        instance_data,
-        binding_for_record_expansion,
-        binding_source_for_record_expansion,
-    ))
-}
-
-fn require_component_ref_provenance(
-    span: rumoca_core::Span,
-    context: &'static str,
-) -> InstantiateResult<rumoca_core::ProvenanceSpan> {
-    span.require_provenance(context).map_err(|err| {
-        Box::new(InstantiateError::missing_source_context(err.to_string())) as Box<InstantiateError>
-    })
-}
-
-fn validate_partial_component_instantiation(
-    tree: &ast::ClassTree,
-    comp: &ast::Component,
-    class_def: Option<&ast::ClassDef>,
-    qualified_name: &ast::QualifiedName,
-    type_name: &str,
-    allow_partial_instantiation: bool,
-) -> InstantiateResult<()> {
-    // MLS §5.4: an `outer` element may be of a partial class; it is not
-    // instantiated (see `instantiate_nested_component_if_needed`), and an
-    // inner synthesized for it is refused when its class is partial.
-    if allow_partial_instantiation || comp.outer && !comp.inner {
-        return Ok(());
-    }
-
-    let instantiates_partial = class_def.is_some_and(|class| {
-        !matches!(
-            class.class_type,
-            rumoca_core::ClassType::Package | rumoca_core::ClassType::Function
-        ) && class.partial
-    });
-    if !instantiates_partial {
-        return Ok(());
-    }
-
-    let span = location_to_span(&comp.location, &tree.source_map, "partial component")?;
-    Err(Box::new(InstantiateError::partial_class_instantiation(
-        qualified_name.to_flat_string(),
-        type_name.to_string(),
-        span,
-    )))
-}
-
-#[derive(Clone, Copy)]
-struct ComponentInstantiationScope<'a> {
-    owner_class_id: Option<rumoca_core::InstanceId>,
-    effective_components: &'a IndexMap<String, ast::Component>,
-    type_overrides: &'a TypeOverrideMap,
-    imports: ComponentImports<'a>,
-    outer_values: OuterValues<'a>,
-}
-
-// SPEC_0021: Exception - component instantiation is the phase entry point that
-// coordinates the independently extracted type, binding, shape, and nesting helpers.
-// SPEC_0021: Exception - cohesive exhaustive flow stays contiguous so ordering remains auditable.
-#[allow(clippy::too_many_lines)]
-fn instantiate_component(
-    tree: &ast::ClassTree,
-    comp: &ast::Component,
-    ctx: &mut InstantiateContext,
-    overlay: &mut ast::InstanceOverlay,
-    scope: ComponentInstantiationScope<'_>,
-) -> InstantiateResult<()> {
-    let type_name = comp.type_name.to_string();
-    let component_span = location_to_span(
-        &comp.location,
-        &tree.source_map,
-        "resolved component identity",
-    )?;
-    let component_def_id = comp.def_id.ok_or_else(|| {
-        Box::new(InstantiateError::missing_resolved_identity(
-            comp.name.as_str(),
-            component_span,
-        ))
-    })?;
-    ctx.prove_current_path_identity(component_def_id);
-    let instance_id = overlay.alloc_id();
-    let qualified_name = ctx.current_path();
-    handle_inner_outer(tree, comp, ctx, overlay, &qualified_name, &type_name)?;
-    let type_info = validated_component_type_info(tree, comp, ctx, &qualified_name, &type_name)?;
-    let declaration_source_scope = component_declaration_source_scope(ctx, comp);
-    let (class_overrides, has_forwarding_class_redeclare, nested_type_overrides) =
-        resolve_component_nested_type_overrides(
-            tree,
-            comp,
-            type_info.class_def,
-            ctx.mod_env(),
-            scope.type_overrides,
-            scope
-                .owner_class_id
-                .map(ast::BodyId)
-                .zip(declaration_source_scope),
-        )?;
-
-    validate_final_type_attribute_overrides(
-        tree,
-        type_info.class_def,
-        comp,
-        ctx.mod_env(),
-        &nested_type_overrides,
-    )?;
-    let ComponentBindingInfo {
-        mut attrs,
-        binding,
-        binding_source,
-        binding_source_scope,
-        binding_from_modification,
-        binding_is_each,
-    } = prepare_component_binding_info(tree, comp, ctx, scope, &type_info, &nested_type_overrides)?;
-    let TypeInfo {
-        class_def,
-        is_primitive,
-        is_discrete: is_discrete_type,
-    } = type_info;
-    let (flow, stream) = component_flow_stream(comp, ctx);
-    let (dims, dims_expr) = resolve_component_shape(tree, comp, ctx, overlay, class_def, &scope)?;
-    prepare_attribute_broadcasts(&dims, &dims_expr, &mut attrs);
-    let type_id = component_type_id(tree, &type_name, class_def, is_primitive);
-    // MLS §7.2. An extends clause can replace the binding while the
-    // declaration (including its dimensions) still belongs to the base.
-    let binding_source_scope = if binding_from_modification {
-        binding_source_scope
-    } else {
-        comp.binding
-            .as_ref()
-            .and_then(|expr| expression_source_scope(ctx, expr))
-            .filter(|&scope| Some(scope) != declaration_source_scope.map(ast::SourceScope::Lexical))
-    };
-    let binding_scope_for_record_expansion = binding_scope_for_record_expansion(
-        ctx,
-        &qualified_name,
-        binding_from_modification,
-        binding_source_scope,
-    )?;
-    let causality = resolve_component_causality(comp, class_def, ctx.inherited_causality());
-    let is_final = comp.is_final
-        || ctx.inherited_final()
-        || ctx.has_final_modifier(&comp.name)
-        || ctx
-            .mod_env()
-            .get(&ast::QualifiedName::from_ident(&comp.name))
-            .is_some_and(|modifier| modifier.final_);
-    let evaluate = EvaluateMark::resolve(
-        evaluate_annotation(comp),
-        is_final,
-        ctx.inherited_evaluate(),
-    );
-    let effective_variability = resolve_effective_variability(comp, ctx.inherited_variability());
-    let type_reference_root_def_id = (comp.type_name.name.len() > 1)
-        .then_some(comp.type_name.def_id)
-        .flatten()
-        .filter(|root_def_id| Some(*root_def_id) != comp.type_def_id);
-    let (instance_data, binding_for_record_expansion, binding_source_for_record_expansion) =
-        build_instance_data(InstanceDataBuild {
-            instance_id,
-            owner_class_id: scope.owner_class_id,
-            qualified_name,
-            dims,
-            dims_expr,
-            type_name: type_name.clone(),
-            type_def_id: comp.type_def_id,
-            type_reference_root_def_id,
-            type_package_origin: if type_reference_root_def_id.is_none() && class_def.is_some() {
-                type_lookup::type_package_origin(tree, comp, declaration_source_scope)
-            } else {
-                None
-            },
-            declaration_source_scope,
-            class_overrides: class_overrides.clone(),
-            has_forwarding_class_redeclare,
-            effective_variability: effective_variability.clone(),
-            causality: causality.clone(),
-            flow,
-            stream,
-            attrs,
-            binding,
-            binding_source,
-            binding_source_scope,
-            binding_from_modification,
-            type_id,
-            is_primitive,
-            is_discrete_type,
-            evaluate,
-            is_final,
-            source_map: &tree.source_map,
-            ctx,
-            comp,
-            class_def,
-        })?;
-    let binding_level_for_record_expansion = instance_data.binding_level;
-
-    if binding_is_each {
-        overlay
-            .each_modifier_bindings
-            .insert(instance_data.qualified_name.to_component_path());
-    }
-    ctx.register_known_integer_instance(&instance_data);
-    let empty_array = instance_data.dims.contains(&0);
-    overlay.add_component(instance_data);
-
-    // MLS §10.7 / SPEC_0032 §1: retain the declaration of an empty array,
-    // but never instantiate a scalar body or fields for its absent elements.
-    if empty_array {
-        return Ok(());
-    }
-
-    // The occurrence uses the selection from its enclosing class. The
-    // nested override map can add lexical package exposures for its members.
-    let selected_class_modifiers = scope
-        .effective_components
-        .get(&comp.name)
-        .filter(|declaration| declaration.def_id == Some(component_def_id))
-        .and_then(|declaration| declaration.type_def_id)
-        .filter(|alias| scope.type_overrides.target_for_alias_def_id(*alias) == comp.type_def_id)
-        .and_then(|alias| scope.type_overrides.class_modifier_values(alias));
-    instantiate_nested_component_if_needed(
-        tree,
-        ctx,
-        overlay,
-        NestedComponentRequest {
-            instance_id,
-            comp,
-            class_def,
-            is_primitive,
-            is_final,
-            evaluate,
-            effective_variability: &effective_variability,
-            causality: &causality,
-            flow,
-            stream,
-            binding_for_record_expansion: binding_for_record_expansion.as_ref(),
-            binding_source_for_record_expansion: binding_source_for_record_expansion.as_ref(),
-            binding_scope_for_record_expansion,
-            binding_level_for_record_expansion,
-            binding_is_each,
-            binding_from_modification,
-            effective_components: scope.effective_components,
-            nested_types: NestedClassTypeSelection {
-                enclosing: scope.type_overrides,
-                overrides: &nested_type_overrides,
-                redeclarations: &class_overrides,
-                selected_class_modifiers,
-            },
-            modifier_imports: scope.imports.attributes,
-        },
-    )?;
-
-    Ok(())
-}
-
-fn validated_component_type_info<'a>(
-    tree: &'a ast::ClassTree,
-    comp: &ast::Component,
-    ctx: &InstantiateContext,
-    qualified_name: &ast::QualifiedName,
-    type_name: &str,
-) -> InstantiateResult<TypeInfo<'a>> {
-    let type_info = lookup_type_info(tree, comp, type_name)?;
-    validate_partial_component_instantiation(
-        tree,
-        comp,
-        type_info.class_def,
-        qualified_name,
-        type_name,
-        ctx.allow_partial_instantiation,
-    )?;
-    Ok(type_info)
-}
-
-fn resolve_component_shape(
-    tree: &ast::ClassTree,
-    comp: &ast::Component,
-    ctx: &InstantiateContext,
-    overlay: &ast::InstanceOverlay,
-    class_def: Option<&ast::ClassDef>,
-    scope: &ComponentInstantiationScope<'_>,
-) -> InstantiateResult<(Vec<i64>, Vec<ast::Subscript>)> {
-    let type_dims = resolve_type_alias_dimensions(
-        tree,
-        class_def,
-        ctx.mod_env(),
-        scope.effective_components,
-        &ctx.scope_paths(),
-    )?;
-    let (mut dims, mut dims_expr) = resolve_component_dimensions(
-        comp,
-        &type_dims,
-        ctx.mod_env(),
-        scope.effective_components,
-        tree,
-        scope.imports.qualification,
-        &ctx.scope_paths(),
-    );
-    // Like the declaration-side bindings and attributes: a member of a
-    // replaceable class is only proved once its selection is known.
-    let selected_component_types = SelectedComponentTypes::default();
-    let mut batch =
-        DynamicExpressionTargetBatch::new(tree, scope.type_overrides, &selected_component_types);
-    batch.transform_subscripts(&mut dims_expr);
-    let dims_expr = batch.finish(dims_expr)?;
-    // MLS §10.7: the component loop already established this empty domain.
-    // Preserve it even when symbolic extents are deferred for typecheck, and
-    // retain dims_expr so that typecheck still verifies the final modifiers.
-    if let Some(empty_dims) = overlay
-        .array_parent_dims
-        .get(&ctx.current_path().to_component_path())
-        .filter(|dims| dims.contains(&0))
-    {
-        dims = empty_dims.clone();
-        dims.extend_from_slice(&type_dims);
-    }
-    Ok((dims, dims_expr))
-}
-
-struct ComponentBindingInfo {
-    attrs: ExtractedAttributes,
-    binding: Option<ast::Expression>,
-    binding_source: Option<ast::Expression>,
-    binding_source_scope: Option<ast::SourceScope>,
-    binding_from_modification: bool,
-    binding_is_each: bool,
-}
-
-fn prepare_component_binding_info(
-    tree: &ast::ClassTree,
-    comp: &ast::Component,
-    ctx: &mut InstantiateContext,
-    scope: ComponentInstantiationScope<'_>,
-    type_info: &TypeInfo<'_>,
-    selected_types: &TypeOverrideMap,
-) -> InstantiateResult<ComponentBindingInfo> {
-    let effective_components = scope.effective_components;
-    let type_overrides = scope.type_overrides;
-    let imports = scope.imports.attributes;
-    let is_discrete_type = type_info.is_discrete;
-    let scope_paths = ctx.scope_paths();
-    let eval_ctx = InstantiateEvalCtx {
-        tree,
-        mod_env: ctx.mod_env(),
-        effective_components,
-        resolvers: Resolvers::new(resolve_effective_components_for_eval, &scope_paths)
-            .with_outer_values(scope.outer_values),
-    };
-    let ComponentAttrsAndBinding {
-        mut attrs,
-        mut binding,
-        mut binding_source,
-        binding_source_scope,
-        binding_from_modification,
-        binding_is_each,
-    } = extract_component_attrs_and_binding(comp, type_info, &eval_ctx, imports)?;
-    if type_info.is_primitive {
-        let merge = TypeAttributeMerge {
-            ctx,
-            comp,
-            class_def: type_info.class_def,
-            eval_ctx: &eval_ctx,
-            type_overrides: selected_types,
-        };
-        merge_type_hierarchy_attributes(&merge, &mut attrs)?;
-    }
-    // Sibling component occurrences of this class are still being materialized,
-    // so only class-alias selections can be proved for declaration-side
-    // expressions here. A member that stays unproven keeps its absent identity
-    // and is reported at the Flat boundary rather than guessed.
-    let selected_component_types = SelectedComponentTypes::default();
-    for expression in [
-        &mut binding,
-        &mut binding_source,
-        &mut attrs.start,
-        &mut attrs.min,
-        &mut attrs.max,
-        &mut attrs.nominal,
-    ] {
-        if let Some(value) = expression.take() {
-            *expression = Some(resolve_dynamic_expression_targets(
-                tree,
-                type_overrides,
-                &selected_component_types,
-                value,
-            )?);
-        }
-    }
-    infer_local_attribute_source_scopes(ctx, comp, &mut attrs);
-    let start_from_declaration_binding =
-        !binding_from_modification && binding.is_some() && attrs.start == binding;
-    if !binding_from_modification
-        && declaration_binding_allows_structural_resolution(comp, is_discrete_type)
-        && let Some(declaration_binding) = binding.as_ref()
-    {
-        let resolved_binding = mod_env::resolve_declaration_binding_expr(
-            declaration_binding,
-            ctx.mod_env(),
-            effective_components,
-            tree,
-            &ctx.scope_paths(),
-        )?;
-        if resolved_binding != *declaration_binding {
-            binding_source.get_or_insert_with(|| declaration_binding.clone());
-        }
-        if start_from_declaration_binding {
-            attrs.start = Some(resolved_binding.clone());
-        }
-        binding = Some(resolved_binding);
-    }
-    Ok(ComponentBindingInfo {
-        attrs,
-        binding,
-        binding_source,
-        binding_source_scope,
-        binding_from_modification,
-        binding_is_each,
-    })
-}
-
-fn declaration_binding_allows_structural_resolution(
-    comp: &ast::Component,
-    is_discrete_type: bool,
-) -> bool {
-    matches!(
-        comp.variability,
-        rumoca_core::Variability::Parameter(_) | rumoca_core::Variability::Constant(_)
-    ) || comp.is_structural
-        || is_discrete_type
-}
-
-struct NestedComponentRequest<'a> {
-    instance_id: rumoca_core::InstanceId,
-    comp: &'a ast::Component,
-    class_def: Option<&'a ast::ClassDef>,
-    is_primitive: bool,
-    is_final: bool,
-    evaluate: EvaluateMark,
-    effective_variability: &'a rumoca_core::Variability,
-    causality: &'a rumoca_core::Causality,
-    flow: bool,
-    stream: bool,
-    binding_for_record_expansion: Option<&'a ast::Expression>,
-    binding_source_for_record_expansion: Option<&'a ast::Expression>,
-    binding_scope_for_record_expansion: Option<ast::SourceScope>,
-    binding_level_for_record_expansion: Option<u32>,
-    binding_is_each: bool,
-    /// The binding is an enclosing modifier, not the declaration's own.
-    binding_from_modification: bool,
-    effective_components: &'a IndexMap<String, ast::Component>,
-    nested_types: NestedClassTypeSelection<'a>,
-    /// Import aliases of the class that wrote these modifications (MLS §13.2),
-    /// used to qualify unqualified names in modifier expressions.
-    modifier_imports: &'a [(String, String)],
-}
-
-fn instantiate_nested_component_if_needed(
-    tree: &ast::ClassTree,
-    ctx: &mut InstantiateContext,
-    overlay: &mut ast::InstanceOverlay,
-    request: NestedComponentRequest<'_>,
-) -> InstantiateResult<()> {
-    if request.is_primitive || request.comp.outer && !request.comp.inner {
-        return Ok(());
-    }
-    let Some(nested_class) = request.class_def else {
-        return Ok(());
-    };
-    instantiate_nested_class(
-        tree,
-        ctx,
-        overlay,
-        NestedInstantiationInput {
-            instance_id: request.instance_id,
-            nested_class,
-            comp: request.comp,
-            is_final: request.is_final,
-            evaluate: request.evaluate,
-            effective_variability: request.effective_variability,
-            causality: request.causality,
-            flow: request.flow,
-            stream: request.stream,
-            // A record binding and the level it was set on come as one pair:
-            // an instance has a binding level exactly when it has a binding.
-            record_binding: request
-                .binding_for_record_expansion
-                .zip(request.binding_level_for_record_expansion)
-                .map(|(value, level)| RecordBindingProjection {
-                    value,
-                    source: request.binding_source_for_record_expansion,
-                    source_scope: request.binding_scope_for_record_expansion,
-                    level,
-                    each: request.binding_is_each,
-                }),
-            record_binding_from_modification: request.binding_from_modification,
-            effective_components: request.effective_components,
-            nested_types: request.nested_types,
-            modifier_imports: request.modifier_imports,
-        },
-    )
-}
-
-/// Handle nested class instantiation: set up modification environment,
-/// push inheritance flags, instantiate the class, and clean up.
-struct NestedInstantiationInput<'a> {
-    instance_id: rumoca_core::InstanceId,
-    nested_class: &'a ast::ClassDef,
-    comp: &'a ast::Component,
-    is_final: bool,
-    evaluate: EvaluateMark,
-    effective_variability: &'a rumoca_core::Variability,
-    causality: &'a rumoca_core::Causality,
-    flow: bool,
-    stream: bool,
-    record_binding: Option<RecordBindingProjection<'a>>,
-    /// The record binding is an enclosing modifier, not the declaration's own.
-    record_binding_from_modification: bool,
-    effective_components: &'a IndexMap<String, ast::Component>,
-    nested_types: NestedClassTypeSelection<'a>,
-    /// Import aliases of the class that wrote these modifications (MLS §13.2).
-    modifier_imports: &'a [(String, String)],
-}
-
-fn instantiate_nested_class(
-    tree: &ast::ClassTree,
-    ctx: &mut InstantiateContext,
-    overlay: &mut ast::InstanceOverlay,
-    input: NestedInstantiationInput<'_>,
-) -> InstantiateResult<()> {
-    let NestedInstantiationInput {
-        instance_id,
-        nested_class,
-        comp,
-        is_final,
-        evaluate,
-        effective_variability,
-        causality,
-        flow,
-        stream,
-        record_binding,
-        record_binding_from_modification,
-        effective_components,
-        nested_types,
-        modifier_imports,
-    } = input;
-
-    // Snapshot mod_env before modifications so we can restore it after.
-    // MLS §7.2: Modifications added for this nested component (via shift_modifications_down,
-    // populate_modification_environment, and propagate_record_binding_to_fields) are scoped
-    // to this component's instantiation. Parent-scope entries with names that coincidentally
-    // match nested class component names must NOT leak through (e.g., parent has parameter `T`
-    // and nested HeatPort connector also has field `T`).
-    let component_redeclarations =
-        component_redeclarations::ComponentRedeclarations::from_component(
-            tree,
-            comp,
-            nested_class,
-            effective_components,
-            ctx,
-            modifier_imports,
-        )?;
-    let mod_env_snapshot = ctx.mod_env().active.clone();
-    let shifted_parent_keys = collect_shifted_parent_mod_keys(comp, &mod_env_snapshot);
-    let targeted_keys =
-        collect_targeted_mod_keys(comp, &mod_env_snapshot, nested_types.redeclarations);
-
-    shift_modifications_down(ctx, &comp.name);
-
-    let selected_class_modifiers = populate_modification_environment(
-        ctx,
-        tree,
-        PopulateModEnvInput {
-            comp,
-            effective_components,
-            target_class: Some(nested_class),
-            class_overrides: nested_types.redeclarations,
-            parent_snapshot: &mod_env_snapshot,
-            shifted_parent_keys: &shifted_parent_keys,
-            modifier_imports,
-        },
-    )?;
-
-    let record_projected_keys = if let Some(binding) = record_binding {
-        let retained = retained_field_modifiers(
-            record_binding_from_modification,
-            &shifted_parent_keys,
-            &targeted_keys,
-        );
-        propagate_record_binding_to_fields(tree, ctx, binding, nested_class, retained)?
-    } else {
-        IndexMap::default()
-    };
-
-    let final_modifier_paths = nested_types.final_paths(ctx.final_modifier_paths(), &comp.name);
-    let type_overrides = prepare_nested_class_modifiers(
-        ctx,
-        comp,
-        nested_types,
-        &mod_env_snapshot,
-        &targeted_keys,
-        &record_projected_keys,
-        (tree, nested_class, selected_class_modifiers),
-    )?;
-
-    let eq_size = inheritance::equality_constraint_output_size(nested_class);
-
-    ctx.push_scope_frame(ScopeFrameInput {
-        variability: effective_variability,
-        evaluate,
-        is_final,
-        final_modifier_paths,
-        causality,
-        flow,
-        stream,
-        expandable: nested_class.expandable,
-        overconstrained_eq_size: eq_size,
-        protected: comp.is_protected,
-    });
-
-    let active_package_alias = active_package_constant_alias(comp, &type_overrides);
-    if let Some(alias) = active_package_alias.as_ref() {
-        ctx.active_package_constant_aliases.push(alias.clone());
-    }
-    ctx.active_type_overrides.push(type_overrides);
-    let parent_redeclarations =
-        std::mem::replace(&mut ctx.component_redeclarations, component_redeclarations);
-    let parent_unapplied = ctx.has_unapplied_redeclare;
-    ctx.has_unapplied_redeclare |= component_redeclarations::has_unapplied_redeclare(comp);
-    let result = instantiate_class(tree, nested_class, Some(instance_id), None, ctx, overlay);
-    ctx.has_unapplied_redeclare = parent_unapplied;
-    ctx.component_redeclarations = parent_redeclarations;
-    ctx.active_type_overrides.pop();
-    if active_package_alias.is_some() {
-        ctx.active_package_constant_aliases.pop();
-    }
-    ctx.pop_scope_frame();
-
-    // Restore mod_env to pre-modification state, preserving outer scope modifications
-    ctx.mod_env_mut().active = mod_env_snapshot;
-    result?;
-
-    Ok(())
-}
-
-fn active_package_constant_alias(
-    comp: &ast::Component,
-    type_overrides: &TypeOverrideMap,
-) -> Option<(String, DefId)> {
-    let alias = comp.type_name.name.first()?.text.as_ref();
-    let target_def_id = type_overrides.target_for_alias_name(alias)?;
-    Some((alias.to_string(), target_def_id))
-}
-
-#[cfg(test)]
-mod conditional_outer_tests;
-#[cfg(test)]
-mod conditional_scope_tests;
-#[cfg(test)]
-mod connection_index_tests;
-#[cfg(test)]
-mod tests;

@@ -29,4 +29,14 @@ package Cache "Content keys and atomic publication for generated mesh artifacts"
     external "C" mesh_sign(path,signature,key)
       annotation(Include="#include \"meshing_cache.h\"",IncludeDirectory="modelica://Rumoca.Meshing/Resources/Include");
   end sign;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Meshing.buildSTL\">buildSTL</a> uses the surface file and a
+recipe containing the generator version, dimensions and refinement settings to
+identify a saved mesh. Its default directory is <code>.meshing-cache</code>.
+<a href=\"modelica://Rumoca.Meshing.meshSTL\">meshSTL</a> defaults to an empty directory
+name, which disables caching.</p>
+<p>The file operations use external C functions. For a calculation on an existing
+triangle array without a cache, see
+<a href=\"modelica://Rumoca.Meshing.generate\">generate</a>.</p>
+</html>"));
 end Cache;

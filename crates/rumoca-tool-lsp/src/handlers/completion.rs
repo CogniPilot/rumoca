@@ -1,5 +1,8 @@
 //! Enhanced completion handler for Modelica files.
 
+#[cfg(test)]
+mod tests;
+
 use crate::text_position::{char_column_to_utf16_column, utf16_column_to_byte_column};
 use lsp_types::{CompletionItem, CompletionItemKind, Position};
 use rumoca_compile::Session;
@@ -1590,6 +1593,3 @@ fn keyword_completions(partial: &str) -> Vec<CompletionItem> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

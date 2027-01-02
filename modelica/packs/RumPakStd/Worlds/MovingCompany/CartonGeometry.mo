@@ -56,4 +56,13 @@ package CartonGeometry "Hand contacts on open panels and a solid envelope for sc
     // Only scenery sees the envelope. The open panels alone contact fingers.
     rows[count,:]:={0,0,0,x,y,z};
   end shapes;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.MovingCompany.CartonGeometry.shapes\">shapes</a>
+takes full outer dimensions and returns local centres and half extents in metres. The
+first 72 boxes form panels around open handholds. The last box encloses the whole
+carton.</p>
+<p>Use the supplied collision groups and mask to keep hand contact on the panels and
+scenery contact on the enclosing box. Testing fingers against the enclosing box would
+close the handholds.</p>
+</html>"));
 end CartonGeometry;

@@ -65,5 +65,6 @@ equation
   der(population[1]) = population[1] * growth[1];
   der(population[2]) = population[2] * growth[2];
   interactionIndex = population[1] * population[2];
-  annotation(experiment(StopTime = 24.0, Interval = 0.04, Solver = "rk-like"));
+  annotation(experiment(StopTime = 24.0, Interval = 0.04, Solver = "rk-like"),
+    Documentation(info="<html><p>A network maps scaled populations and a seasonal signal to per-capita growth rates. Plot predator against prey and change seasonalGain to separate forcing from coupling. The prescribed coefficients illustrate dynamics without fitting population data.</p></html>"));
 end NeuralPredatorPrey;

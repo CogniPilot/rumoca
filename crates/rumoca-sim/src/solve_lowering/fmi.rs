@@ -126,10 +126,9 @@ pub fn lower_fmi_ls_dae_export_component(
     model: &dae::Dae,
     call_arithmetic: SolveArithmeticProfile,
 ) -> Result<FmiComponent, SimulationDiagnosticError> {
-    let lowered = lower_correlated_for_fmi_export(
+    let lowered = super::entry::lower_correlated_for_fmi_dae_export(
         model,
         &rumoca_solver::SimOptions::default(),
-        rumoca_ir_solve::RefreshProfile::Scalar,
         call_arithmetic,
     )?;
     diagnosed(rumoca_phase_solve::fmi::finish_fmi_component_with_dae_mode(

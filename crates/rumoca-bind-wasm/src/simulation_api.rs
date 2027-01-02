@@ -51,6 +51,42 @@ impl<'a> BatchSimulationOptions<'a> {
     }
 }
 
+/// Shared canonical name for worker routing, including lazy backend selection.
+#[wasm_bindgen]
+pub fn canonical_simulation_solver(name: &str) -> Result<String, WasmError> {
+    rumoca_core::canonical_solver_name(name)
+        .map(str::to_owned)
+        .map_err(|e| WasmError::new(e.to_string()))
+}
+
+/// Both source-backed batch entry points and the BDF lowering bridge use
+/// zero as the legacy "take annotation/default" sentinel.
+fn batch_options(
+    result: &CompilationResult,
+    t_end: f64,
+    dt: f64,
+    solver: &str,
+) -> Result<(SimOptions, String), WasmError> {
+    let requested = if solver.is_empty() {
+        result.experiment_solver.as_deref().unwrap_or("auto")
+    } else {
+        solver
+    };
+    let canonical = canonical_simulation_solver(requested)?;
+    if !dt.is_finite() || dt < 0.0 || !t_end.is_finite() || t_end < 0.0 {
+        return Err(WasmError::new(
+            "simulation t_end and dt must be finite and nonnegative",
+        ));
+    }
+    let (opts, label) = build_simulation_options(result, t_end, dt, &canonical);
+    if t_end != 0.0 && t_end <= opts.t_start {
+        return Err(WasmError::new(
+            "simulation t_end must be later than StartTime",
+        ));
+    }
+    Ok((opts, label))
+}
+
 pub(crate) fn simulate_model_impl(
     source: &str,
     model_name: &str,
@@ -119,7 +155,7 @@ pub(crate) fn lower_model_to_solve_json_impl(
         set_input_document(session, source)?;
         let requested_model = qualify_input_model_name(session, model_name);
         let result = compile_requested_model(session, &requested_model)?;
-        let (opts, _solver_label) = build_simulation_options(&result, t_end, dt, "bdf");
+        let (opts, _solver_label) = batch_options(&result, t_end, dt, "bdf")?;
         let parameter_overrides = parse_parameter_overrides(parameter_overrides_json)?;
         let mut override_opts = opts.clone();
         override_opts.param_overrides = parameter_overrides;
@@ -231,7 +267,7 @@ fn simulate_model_in_session(
     let result = compile_cached_requested_model(session, &requested_model)?;
 
     let (mut opts, solver_label) =
-        build_simulation_options(&result, options.t_end, options.dt, &options.solver);
+        batch_options(&result, options.t_end, options.dt, &options.solver)?;
     opts.output_variables = options.output_variables;
     opts.atol = options.atol.unwrap_or(opts.atol);
     opts.rtol = options.rtol.unwrap_or(opts.rtol);

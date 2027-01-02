@@ -135,4 +135,13 @@ package PortLift "Aft-port davit, cockpit cradle and swim platform in cruiser fo
   algorithm
     for i in 1:count loop boxes[i,:]:=referenceBox(i);end for;
   end restGeometry;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.Marine.Harbor.PortLift.motion\">motion</a> describes a deck
+hoist over a normalized stroke from 0 to 1. The hook rises up to 0.38 of the stroke,
+the arm swings until 0.74 and the hook then settles.
+<a href=\"modelica://Rumoca.Marine.Harbor.PortLift.hoist\">hoist</a> gives the tip
+position in forward, port, up metres and the paid line length.</p>
+<p>The last four entries are derivatives per unit stroke. Multiply them by the stroke
+rate per second for tip velocity and line speed in m/s.</p>
+</html>"));
 end PortLift;

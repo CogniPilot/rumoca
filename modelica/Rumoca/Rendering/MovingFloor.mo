@@ -233,4 +233,9 @@ package MovingFloor "Studio surface markings, contact shade and height-dependent
     head=h1+h2+h3+h4;
     occlusion=min(.45,(.56*shoe+.42*knee+.41*body+.39*head)*.25)+.23*ambient;
   end StudioShadow;
+  annotation(Documentation(info="<html>
+<p><code>StudioFootprint</code> takes half widths and returns distance to an axis-aligned
+rectangle. Points inside it have zero gap. Outside a corner the distance uses both horizontal
+offsets.</p>
+</html>"));
 end MovingFloor;

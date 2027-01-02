@@ -80,21 +80,19 @@ end P;
         .expect("the inherited predefined conversion lowers to DAE");
 }
 
-#[test]
-fn inherited_shadowing_string_function_remains_an_exact_user_call() {
-    let source = r#"
+const INHERITED_USER_CALL: &str = r#"
 package P
-  function String
+  function UserString
     input Integer value;
     output Integer result;
   algorithm
     result := value;
-  end String;
+  end UserString;
 
   partial model Base
     input Integer m;
   initial algorithm
-    assert(String(m) > 0, "positive");
+    assert(UserString(m) > 0, "positive");
   end Base;
 
   model Derived
@@ -102,18 +100,44 @@ package P
   end Derived;
 end P;
 "#;
-    let (flat, source_map) = typed_flat_model(source, "P.Derived");
+
+#[test]
+fn inherited_user_function_remains_an_exact_user_call() {
+    let (flat, source_map) = typed_flat_model(INHERITED_USER_CALL, "P.Derived");
     let (condition, _) = sole_initial_assert(&flat);
     let Expression::Binary { lhs, .. } = condition else {
         panic!("expected relational assertion condition");
     };
     let Expression::FunctionCall { name, .. } = lhs.as_ref() else {
-        panic!("a shadowing user declaration must remain a function call");
+        panic!("a user declaration must remain a function call");
     };
+    let user = flat
+        .functions
+        .values()
+        .find(|function| function.name.as_str() == "P.UserString")
+        .expect("the user function is collected");
+    assert_eq!(
+        name.target_def_id(),
+        Some(user.def_id.expect("user declaration"))
+    );
     assert_ne!(name.target_def_id(), flat.predefined_string_declaration);
 
     rumoca_phase_dae::to_dae(&flat, source_map)
-        .expect("the exact shadowing user call lowers through its function owner");
+        .expect("the exact user call lowers through its function owner");
+}
+
+// MLS §2.3.3 reserves the predefined type names for all element declarations.
+#[test]
+fn predefined_string_cannot_be_declared_as_a_function() {
+    let source = INHERITED_USER_CALL.replace("UserString", "String");
+    let errors = rumoca_phase_parse::parse_to_ast_with_errors(&source, SOURCE_NAME)
+        .expect_err("a function cannot redeclare String");
+    let start = source.find("String").unwrap();
+    assert!(errors.iter().any(|error| matches!(error,
+        rumoca_phase_parse::ParseError::SyntaxError {message, span, ..}
+            if message.contains("Cannot redeclare predefined type 'String'")
+                && span.start.0 == start && span.end.0 == start + "String".len()
+    )));
 }
 
 #[test]

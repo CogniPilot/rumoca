@@ -385,4 +385,11 @@ package UnsteadyVortexLattice "Ring lattice with a finite, prescribed-convection
       end for;
     end if;
   end advance;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.CFD.UnsteadyVortexLattice.advance\">advance</a> with a
+positive step in seconds and a prescribed wake convection vector in m/s. Supply
+previous wake rings by strip and age, youngest first. The wake has finite storage.
+Check <code>wakeRows</code> before carrying state forward because zero can indicate a
+rejected solve.</p>
+</html>"));
 end UnsteadyVortexLattice;

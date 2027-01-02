@@ -54,10 +54,12 @@ equation
   dx = W2 * a2 + b2;
   der(x) = W2 * a2 + b2;
   radius = sqrt(x[1] * x[1] + x[2] * x[2]);
-  annotation(experiment(StopTime = 8.0, Interval = 0.02, Solver = "rk-like"));
+  annotation(experiment(StopTime = 8.0, Interval = 0.02, Solver = "rk-like"),
+    Documentation(info="<html><p>Two states evolve under a neural vector field with prescribed weights and biases. Plot x[2] against x[1] and follow radius over time. The default hidden width of 32 gives 1,218 coefficients.</p></html>"));
 end NeuralODETensor;
 
 model NeuralODETensor100k
   extends NeuralODETensor(nHidden = 314);
-  annotation(experiment(StopTime = 0.2, Interval = 0.02, Solver = "rk-like"));
+  annotation(experiment(StopTime = 0.2, Interval = 0.02, Solver = "rk-like"),
+    Documentation(info="<html><p>Use this short run to explore the cost of evaluating a wider vector field. The hidden width of 314 gives 100,482 prescribed coefficients while the differential state still has two components.</p></html>"));
 end NeuralODETensor100k;

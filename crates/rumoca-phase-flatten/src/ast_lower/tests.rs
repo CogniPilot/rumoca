@@ -84,7 +84,7 @@ fn string(value: &str, span: Span) -> ast::Expression {
     ast::Expression::Terminal {
         terminal_type: ast::TerminalType::String,
         token: rumoca_core::Token {
-            text: Arc::from(format!("\"{value}\"")),
+            text: Arc::from(value),
             ..rumoca_core::Token::default()
         },
         span,
@@ -489,14 +489,14 @@ fn unresolved_interval_spelling_never_mints_a_predefined_intrinsic() {
 #[test]
 fn get_instance_name_lowers_to_instance_string_literal() {
     let expr = convert_function_call_with_context(
-        &function_ref("getInstanceName"),
+        &resolved_function_ref("getInstanceName", DefId::new(71)),
         &[],
         test_span(),
         LoweringContext {
             instance_name: Some("Vehicle.engine.controller"),
             shared_bases: None,
             predefined_string_declaration: None,
-            predefined_intrinsics: PredefinedIntrinsicIds::default(),
+            predefined_intrinsics: predefined_intrinsic("getInstanceName", DefId::new(71)),
         },
     )
     .unwrap();
@@ -530,10 +530,13 @@ fn function_call_lowering_preserves_the_ast_call_span() {
 #[test]
 fn get_instance_name_requires_instance_scope() {
     let err = convert_function_call_with_context(
-        &function_ref("getInstanceName"),
+        &resolved_function_ref("getInstanceName", DefId::new(71)),
         &[],
         test_span(),
-        LoweringContext::default(),
+        LoweringContext {
+            predefined_intrinsics: predefined_intrinsic("getInstanceName", DefId::new(71)),
+            ..Default::default()
+        },
     )
     .unwrap_err();
 
@@ -546,14 +549,14 @@ fn get_instance_name_requires_instance_scope() {
 #[test]
 fn get_instance_name_rejects_arguments() {
     let err = convert_function_call_with_context(
-        &function_ref("getInstanceName"),
+        &resolved_function_ref("getInstanceName", DefId::new(71)),
         &[ast_var("x")],
         test_span(),
         LoweringContext {
             instance_name: Some("Vehicle.engine.controller"),
             shared_bases: None,
             predefined_string_declaration: None,
-            predefined_intrinsics: PredefinedIntrinsicIds::default(),
+            predefined_intrinsics: predefined_intrinsic("getInstanceName", DefId::new(71)),
         },
     )
     .unwrap_err();

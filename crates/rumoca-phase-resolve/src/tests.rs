@@ -3,9 +3,6 @@
 //! The tests live in topic-grouped submodules; this module holds only the
 //! shared source-to-resolved-tree helpers that they all build on.
 
-use super::*;
-use rumoca_phase_parse::parse_to_ast;
-
 mod component_lookup;
 mod component_reference_identity;
 mod comprehension_scope;
@@ -23,6 +20,9 @@ mod protected_access;
 mod redeclare_modifiers;
 mod semantic_rules;
 mod stable_identity;
+
+use super::*;
+use rumoca_phase_parse::parse_to_ast;
 
 fn resolve_test_source(source: &str) -> Result<ResolvedTree, Diagnostics> {
     resolve(parsed_tree_from_source(source))

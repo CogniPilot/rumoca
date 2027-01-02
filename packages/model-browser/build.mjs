@@ -221,9 +221,8 @@ for (const file of ['gui-launcher.mjs','catalog-worlds.mjs'])
 if (!training) cpSync(join(standard,'Resources/Audio'),join(out,'audio'),{recursive:true});
 copyFileSync(join(repo,'packages/lab/viewer/rumoca-tab.svg'),join(out,'rumoca.svg'));
 for (const file of ['LICENSE', 'NOTICE']) copyFileSync(join(repo,file), join(out,file+'.txt'));
-// The download is the release's archive, which the release job attaches to the
-// release (ci.yml). The site holds no copy of it. The workspace version is the
-// latest release's: the release change sets it on the commit that is tagged.
+// ci.yml attaches both archives to the workspace version's release tag.
+// The reference version selector changes source links independently.
 const version = readFileSync(join(repo,'Cargo.toml'),'utf8').match(/^\[workspace\.package\]\n(?:[^\[\n].*\n)*?version = "([\w.-]+)"/m)?.[1];
 if (!version) throw Error('The workspace states no version');
 writeFileSync(join(out,'release.json'),JSON.stringify({version,

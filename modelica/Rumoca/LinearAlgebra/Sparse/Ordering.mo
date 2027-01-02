@@ -392,4 +392,7 @@ package Ordering "Structural ordering of square compressed-column matrices"
       order := graphOrder(colPtr,rowIdx);
     end if;
   end reduceProfile;
+  annotation(Documentation(info="<html>
+<a href=\"modelica://Rumoca.LinearAlgebra.Sparse.Ordering.reduceProfile\">reduceProfile</a> operates on a checked square compressed-column pattern. Ordering uses the positions of entries. A narrow envelope can reduce storage, but it says nothing about the magnitudes or numerical suitability of the pivots.
+</html>"));
 end Ordering;

@@ -95,10 +95,10 @@ fn embedded_c_emits_no_region_alias_for_a_wrapper_whose_read_back_was_dropped() 
     let out_dir = dir.path().join("out");
     let model = "PassThroughWrapperSmoke";
     let fields = [
-        destination_alias_field("k"),
-        destination_alias_field("o[1]"),
-        destination_alias_field("o[2]"),
-        destination_alias_field("o[3]"),
+        Field::real("k"),
+        Field::real("o[1]"),
+        Field::real("o[2]"),
+        Field::real("o[3]"),
     ];
 
     let projection = project_embedded_c(dir.path(), model, PASS_THROUGH_WRAPPER);
@@ -238,25 +238,17 @@ int main(void) {
 }
 "#;
 
-/// One compared Real channel of fixture 22.
-const fn branch_alias_field(name: &'static str) -> Field {
-    Field {
-        name,
-        kind: FieldKind::Real,
-    }
-}
-
 #[test]
 fn embedded_c_serves_a_conditional_branch_from_the_node_its_guard_selects() {
     let dir = tempfile::tempdir().expect("tempdir");
     let out_dir = dir.path().join("out");
     let model = "BranchAliasSharedCallSmoke";
     let fields = [
-        branch_alias_field("ticks"),
-        branch_alias_field("low"),
-        branch_alias_field("high"),
-        branch_alias_field("span"),
-        branch_alias_field("echoLow"),
+        Field::real("ticks"),
+        Field::real("low"),
+        Field::real("high"),
+        Field::real("span"),
+        Field::real("echoLow"),
     ];
 
     let projection = project_embedded_c(dir.path(), model, BRANCH_ALIAS_SHARED_CALL);

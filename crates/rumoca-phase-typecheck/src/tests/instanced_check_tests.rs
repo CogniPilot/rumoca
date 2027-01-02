@@ -514,3 +514,111 @@ fn test_typecheck_instanced_reports_builtin_modifier_type_mismatch() {
         err
     );
 }
+
+#[test]
+fn unit_literal_has_one_diagnostic_at_the_string_in_every_typecheck_mode() {
+    let source = r#"model Test Real x(unit="bad volts")=1; end Test;"#;
+    let tree = resolve(parse(source)).unwrap().into_inner();
+    let mut overlay = rumoca_phase_instantiate::instantiate_model(&tree, "Test").unwrap();
+    let mut declaration_only = InstanceOverlay::new();
+    let model = tree.get_class_by_qualified_name("Test").unwrap();
+    add_instanced_component(
+        &mut declaration_only,
+        "Test.x",
+        &model.components["x"],
+        true,
+    );
+    declaration_only
+        .components
+        .values_mut()
+        .next()
+        .unwrap()
+        .unit = Some("bad volts".into());
+
+    for diagnostics in [
+        typecheck_diagnostics(source),
+        typecheck_instanced(&tree, &mut overlay, "Test").unwrap_err(),
+        typecheck_instanced(&tree, &mut declaration_only, "Test").unwrap_err(),
+    ] {
+        let units: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("ET010"))
+            .collect();
+        assert_eq!(units.len(), 1, "{diagnostics:?}");
+        let span = units[0].labels[0].span;
+        assert_eq!(&source[span.start.0..span.end.0], r#""bad volts""#);
+    }
+}
+
+#[test]
+fn instanced_unit_warnings_preserve_attribute_and_owner_order() {
+    let source = r#"
+        model Cell
+            Real x(displayUnit="bad volts", unit="bad volts")=1;
+        end Cell;
+        model Test
+            Cell a;
+            Cell b;
+        end Test;
+    "#;
+    let tree = resolve(parse(source)).unwrap().into_inner();
+    let mut overlay = rumoca_phase_instantiate::instantiate_model(&tree, "Test").unwrap();
+    let diagnostics = typecheck_instanced_with_unit_metadata_policy(
+        &tree,
+        &mut overlay,
+        "Test",
+        UnitMetadataPolicy::Warn,
+    )
+    .unwrap();
+    let warnings: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code.as_deref() == Some("ET010"))
+        .collect();
+    let display = source.find("\"bad volts\"").unwrap();
+    let unit = source.rfind("\"bad volts\"").unwrap();
+    let expected = [
+        ("unit", "a.x", unit),
+        ("displayUnit", "a.x", display),
+        ("unit", "b.x", unit),
+        ("displayUnit", "b.x", display),
+    ];
+    assert_eq!(warnings.len(), expected.len(), "{diagnostics:?}");
+    for (d, (attr, instance, start)) in warnings.into_iter().zip(expected) {
+        assert_eq!(d.severity, rumoca_core::DiagnosticSeverity::Warning);
+        assert!(d.message.contains(&format!("{attr} for `{instance}`")));
+        assert_eq!(d.labels[0].span.start.0, start);
+    }
+}
+
+#[test]
+fn unit_checks_cover_changed_values_and_nonliteral_sources() {
+    for (declared, supplied, count) in [
+        (r#""V""#, r#""bad volts""#, 1),
+        (r#""bad volts""#, r#""V""#, 1),
+        (r#""bad volts""#, r#""bad volts""#, 1),
+        (r#""bad volts""#, r#""other volts""#, 2),
+        (r#""V""#, r#""bad " + "volts""#, 1),
+        (r#""V""#, r#""m/s""#, 0),
+    ] {
+        let source = format!(
+            "model Cell Real x(unit={declared})=1; end Cell; model Test Cell c(x(unit={supplied})); end Test;"
+        );
+        let tree = resolve(parse(&source)).unwrap().into_inner();
+        let mut overlay = rumoca_phase_instantiate::instantiate_model(&tree, "Test").unwrap();
+        let diagnostics = typecheck_instanced_with_unit_metadata_policy(
+            &tree,
+            &mut overlay,
+            "Test",
+            UnitMetadataPolicy::Warn,
+        )
+        .unwrap();
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|d| d.code.as_deref() == Some("ET010"))
+                .count(),
+            count,
+            "{source}: {diagnostics:?}"
+        );
+    }
+}

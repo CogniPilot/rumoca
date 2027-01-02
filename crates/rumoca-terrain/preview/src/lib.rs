@@ -1,5 +1,6 @@
 //! The browser adapts the terrain hierarchy to the camera. All splits use
 //! the same compiled Modelica policy, including explicit LOD comparisons.
+// SPEC_0021: Exception - only compiler-generated Rust is included; template complexity is governed at its emitter.
 #[allow(
     dead_code,
     unexpected_cfgs,

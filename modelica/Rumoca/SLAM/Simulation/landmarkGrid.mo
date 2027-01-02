@@ -22,4 +22,9 @@ algorithm
       row := row + 1;
     end if;
   end for;
+  annotation(Documentation(info="<html>
+<p>Use positive row and column counts and spacing in metres. The result has one
+three-coordinate row per point with columns varying fastest. For example, a 1 by 3 grid with
+spacing 2 centred at the origin gives x coordinates −2, 0 and 2.</p>
+</html>"));
 end landmarkGrid;

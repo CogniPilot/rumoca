@@ -442,7 +442,8 @@ pub(super) fn nonlinear_right_limit_seed_model() -> solve::SolveModel {
                 continuous: solve::ContinuousSolveArtifacts {
                     implicit_jacobian_v: solve::ComputeBlock::from_scalar_program_block(
                         implicit_jvp.clone(),
-                    ),
+                    )
+                    .into(),
                     implicit_jacobian_v_scalar: implicit_jvp,
                     full_jacobian_v: derivative_jvp,
                     ..Default::default()

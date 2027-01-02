@@ -160,4 +160,9 @@ package PierView "Harbor jetty interaction with an incident wave already correct
     end for;
     transmission=ray[7].transmission;
   end ReefFender;
+  annotation(Documentation(info="<html>
+<p>Sample the incident sea after shelter attenuation. <code>LandingFrame</code> uses the
+displayed wave for the landing geometry, so applying the shelter factor again would reduce the
+motion twice.</p>
+</html>"));
 end PierView;

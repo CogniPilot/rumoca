@@ -127,4 +127,9 @@ package Constrained "Floating-base G1 with pyramidal contact and joint limits"
       warm,J,column,edges,mu,weight,reference,rows,Rig.meanInertia,iterationBudget,1e-8,limits);
     (nextPosition,nextVelocity,advanced) := applyRate(q,v,mass,rate);
   end advance;
+  annotation(Documentation(info="<html>
+<p><code>manifold</code> takes positions and quaternions for 30 bodies. Read the returned
+contact count before using the identifier and slot arrays. They reserve space for 64 contacts
+even when only a few are active.</p>
+</html>"));
 end Constrained;

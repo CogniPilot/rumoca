@@ -99,6 +99,29 @@ impl AffineOutputOrdinalImage {
         })
     }
 
+    /// Owning ordinal-run iterator. Its ascending order follows separable
+    /// strides, and its memory is the image's rank, not its cardinality.
+    pub(super) fn into_intervals(self) -> AffineOutputIntervals {
+        let mut width = 1;
+        let dense_axes = self
+            .axes
+            .iter()
+            .take_while(|axis| {
+                if axis.output_stride != width {
+                    return false;
+                }
+                width *= axis.extent;
+                true
+            })
+            .count();
+        AffineOutputIntervals {
+            image: self,
+            dense_axes,
+            width,
+            ordinal: 0,
+        }
+    }
+
     pub fn output_at(&self, ordinal: usize) -> Option<usize> {
         (ordinal < self.count).then(|| self.output_in_range(ordinal))
     }
@@ -132,6 +155,32 @@ impl AffineOutputOrdinalImage {
             ordinal += axis.oriented_digit(digit) * axis.domain_stride;
         }
         (remaining == 0).then_some(ordinal)
+    }
+}
+
+pub(super) struct AffineOutputIntervals {
+    image: AffineOutputOrdinalImage,
+    dense_axes: usize,
+    width: usize,
+    ordinal: usize,
+}
+
+impl Iterator for AffineOutputIntervals {
+    type Item = std::ops::Range<usize>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.ordinal >= self.image.count / self.width {
+            return None;
+        }
+        let mut ordinal = self.ordinal;
+        self.ordinal += 1;
+        let mut start = self.image.minimum;
+        for axis in &self.image.axes[self.dense_axes..] {
+            start += (ordinal % axis.extent) * axis.output_stride;
+            ordinal /= axis.extent;
+        }
+        // The checked image's enclosing half-open span established that
+        // one-past-end fits usize, including the final dense run.
+        Some(start..start + self.width)
     }
 }
 

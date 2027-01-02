@@ -21,23 +21,21 @@ use super::band_table::{
     self, BandChangedModel, BandTransitions, ChannelsChangedModel, CoverageDroppedModel,
     EnteredModel, LeftModel, load_or_derive_band_table,
 };
-use super::common::{MslPaths, get_git_commit, unix_timestamp_seconds, write_pretty_json};
+use super::common::{
+    MSL_RESULTS_FILE, ModelResultNames, MslPaths, TRACE_COMPARISON_FILE, get_git_commit,
+    read_optional_json, read_required_json, resolve_path, unix_timestamp_seconds,
+    write_pretty_json,
+};
 use anyhow::{Context, Result, bail};
 use clap::Args as ClapArgs;
 use indexmap::{IndexMap, IndexSet};
-use rumoca_sim::sim_trace_compare::{
-    AgreementBand, MODEL_HIGH_MAX_DEVIATION_CHANNEL_SHARE, MODEL_HIGH_MIN_HIGH_CHANNEL_SHARE,
-    MODEL_MINOR_MAX_DEVIATION_CHANNEL_SHARE, MODEL_MINOR_MIN_HIGH_PLUS_MINOR_CHANNEL_SHARE,
-    ModelDeviationMetric, classify_trace_metric_channel_distribution,
-};
+use rumoca_msl_quality::BandLabel;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const MSL_RESULTS_FILE: &str = "msl_results.json";
 const PACKAGE_PASS_RATES_FILE: &str = "msl_package_pass_rates.json";
-const TRACE_COMPARISON_FILE: &str = "sim_trace_comparison.json";
 const DEFAULT_OUTPUT_JSON: &str = "msl_transition_diff.json";
 const DEFAULT_OUTPUT_MD: &str = "msl_transition_diff.md";
 
@@ -79,7 +77,7 @@ struct InputPaths {
 struct ModelPhaseState {
     phase_reached: String,
     sim_status: String,
-    trace_band: Option<String>,
+    trace_band: Option<BandLabel>,
 }
 
 impl ModelPhaseState {
@@ -88,7 +86,7 @@ impl ModelPhaseState {
     }
 
     fn trace_high(&self) -> bool {
-        self.trace_band.as_deref() == Some("high")
+        self.trace_band == Some(BandLabel::High)
     }
 }
 
@@ -238,14 +236,6 @@ fn resolve_input_paths(args: Args) -> Result<InputPaths> {
     })
 }
 
-fn resolve_path(repo_root: &Path, path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        path
-    } else {
-        repo_root.join(path)
-    }
-}
-
 fn build_report_from_paths(paths: &InputPaths) -> Result<TransitionDiffReport> {
     let before_results = read_required_json(&paths.before_results_file)?;
     let after_results = read_required_json(&paths.after_results_file)?;
@@ -343,7 +333,7 @@ fn build_report(
         if before_state.sim_ok() && !after_state.sim_ok() {
             sim_ok_to_non_sim_ok.push(record());
         }
-        if before_state.trace_band.as_deref() == Some("near") && after_state.trace_high() {
+        if before_state.trace_band == Some(BandLabel::Near) && after_state.trace_high() {
             near_to_high_agreement.push(record());
         }
         if before_state.trace_high() && !after_state.trace_high() {
@@ -544,18 +534,27 @@ fn collect_model_states(
     results: &Value,
     trace: Option<&Value>,
 ) -> Result<IndexMap<String, ModelPhaseState>> {
-    let trace_bands = trace
-        .map(collect_trace_bands)
+    let comparison = trace
+        .map(|trace| {
+            band_table::Comparison::read(trace, "trace comparison JSON is missing models object")
+        })
+        .transpose()?;
+    let model_results = results
+        .get("model_results")
+        .and_then(Value::as_array)
+        .context("MSL results JSON is missing model_results array")?;
+    let trace_bands = comparison
+        .as_ref()
+        .map(|report| band_table::collect_compared_rows(report, model_results))
         .transpose()?
         .unwrap_or_default();
-    let Some(model_results) = results.get("model_results").and_then(Value::as_array) else {
-        bail!("MSL results JSON is missing model_results array");
-    };
 
+    let mut names = ModelResultNames::default();
     let mut states = IndexMap::new();
     for (index, model) in model_results.iter().enumerate() {
         let model_name = required_str(model, "model_name")
             .with_context(|| format!("invalid model_results[{index}]"))?;
+        names.record(model_name)?;
         let phase_reached = required_str(model, "phase_reached")
             .with_context(|| format!("invalid model_results entry for {model_name}"))?
             .to_string();
@@ -576,46 +575,11 @@ fn collect_model_states(
             ModelPhaseState {
                 phase_reached,
                 sim_status,
-                trace_band: trace_bands.get(model_name).cloned(),
+                trace_band: trace_bands.get(model_name).map(|row| row.band),
             },
         );
     }
     Ok(states)
-}
-
-fn collect_trace_bands(trace: &Value) -> Result<IndexMap<String, String>> {
-    let Some(models) = trace.get("models").and_then(Value::as_object) else {
-        bail!("trace comparison JSON is missing models object");
-    };
-    let mut bands = IndexMap::new();
-    for (model_name, metric_value) in models {
-        let metric: ModelDeviationMetric = serde_json::from_value(metric_value.clone())
-            .with_context(|| format!("invalid trace metric for {model_name}"))?;
-        bands.insert(
-            model_name.clone(),
-            trace_band_name(classify_metric(&metric)),
-        );
-    }
-    Ok(bands)
-}
-
-fn classify_metric(metric: &ModelDeviationMetric) -> AgreementBand {
-    classify_trace_metric_channel_distribution(
-        metric,
-        MODEL_HIGH_MIN_HIGH_CHANNEL_SHARE,
-        MODEL_HIGH_MAX_DEVIATION_CHANNEL_SHARE,
-        MODEL_MINOR_MIN_HIGH_PLUS_MINOR_CHANNEL_SHARE,
-        MODEL_MINOR_MAX_DEVIATION_CHANNEL_SHARE,
-    )
-}
-
-fn trace_band_name(band: AgreementBand) -> String {
-    match band {
-        AgreementBand::HighAgreement => "high",
-        AgreementBand::MinorAgreement => "near",
-        AgreementBand::Deviation => "deviation",
-    }
-    .to_string()
 }
 
 fn write_outputs(paths: &InputPaths, report: &TransitionDiffReport, top: usize) -> Result<()> {
@@ -913,7 +877,9 @@ fn format_state(state: &ModelPhaseState) -> String {
     match &state.trace_band {
         Some(trace_band) => format!(
             "phase={}, sim={}, trace={}",
-            state.phase_reached, state.sim_status, trace_band
+            state.phase_reached,
+            state.sim_status,
+            trace_band.as_str()
         ),
         None => format!("phase={}, sim={}", state.phase_reached, state.sim_status),
     }
@@ -989,22 +955,6 @@ fn print_band_transitions(comparison: &BandTableComparison) {
     }
 }
 
-fn read_required_json(path: &Path) -> Result<Value> {
-    if !path.is_file() {
-        bail!("missing input file '{}'", path.display());
-    }
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    serde_json::from_str(&raw).with_context(|| format!("invalid JSON {}", path.display()))
-}
-
-fn read_optional_json(path: &Path) -> Result<Option<Value>> {
-    if !path.is_file() {
-        return Ok(None);
-    }
-    read_required_json(path).map(Some)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1028,15 +978,15 @@ mod tests {
         let before = states([
             ("A", "Flatten", "not-simulated", None),
             ("B", "Success", "sim_solver_fail", None),
-            ("C", "Success", "sim_ok", Some("near")),
-            ("D", "Success", "sim_ok", Some("high")),
+            ("C", "Success", "sim_ok", Some(BandLabel::Near)),
+            ("D", "Success", "sim_ok", Some(BandLabel::High)),
         ]);
         let after = states([
-            ("A", "Success", "sim_ok", Some("high")),
-            ("B", "Success", "sim_ok", Some("high")),
-            ("C", "Success", "sim_ok", Some("high")),
-            ("D", "Success", "sim_ok", Some("deviation")),
-            ("E", "Success", "sim_ok", Some("high")),
+            ("A", "Success", "sim_ok", Some(BandLabel::High)),
+            ("B", "Success", "sim_ok", Some(BandLabel::High)),
+            ("C", "Success", "sim_ok", Some(BandLabel::High)),
+            ("D", "Success", "sim_ok", Some(BandLabel::Deviation)),
+            ("E", "Success", "sim_ok", Some(BandLabel::High)),
         ]);
 
         let report = build_report(
@@ -1091,6 +1041,17 @@ mod tests {
     }
 
     #[test]
+    fn phase_transitions_never_choose_between_two_rows_by_position() {
+        let ok = json!({"model_name": "Alpha", "phase_reached": "Success", "sim_status": "sim_ok"});
+        let failed = json!({"model_name": "Alpha", "phase_reached": "Success", "sim_status": "sim_solver_fail"});
+        for rows in [[&ok, &failed], [&failed, &ok], [&ok, &ok]] {
+            let results = json!({"model_results": rows});
+            let error = collect_model_states(&results, None).unwrap_err();
+            assert!(error.to_string().contains("duplicate MSL result `Alpha`"));
+        }
+    }
+
+    #[test]
     fn collect_model_states_uses_trace_gate_classifier() {
         let results = json!({
             "model_results": [
@@ -1108,9 +1069,57 @@ mod tests {
 
         let states = collect_model_states(&results, Some(&trace)).expect("collect states");
 
-        assert_eq!(states["High"].trace_band.as_deref(), Some("high"));
-        assert_eq!(states["Near"].trace_band.as_deref(), Some("near"));
+        assert_eq!(states["High"].trace_band, Some(BandLabel::High));
+        assert_eq!(states["Near"].trace_band, Some(BandLabel::Near));
         assert_eq!(states["Failed"].sim_status, "not_attempted");
+    }
+
+    #[test]
+    fn transition_counts_and_band_changes_agree_on_projection_fallbacks() {
+        let temp = tempfile::tempdir().unwrap();
+        let before = temp.path().join("before");
+        let after = temp.path().join("after");
+        let entries = [("High", "sim_ok"), ("Near", "sim_ok")];
+        for dir in [&before, &after] {
+            write_certification(dir, &entries, &["High", "Near"]);
+        }
+        let trace = json!({"models": {
+            "High": trace_metric("High", 8, 0, 0),
+            "Near": trace_metric("Near", 7, 3, 0)
+        }});
+        write_pretty_json(&before.join(TRACE_COMPARISON_FILE), &trace).unwrap();
+        let mut results = results_payload(&entries);
+        for row in results["model_results"].as_array_mut().unwrap() {
+            row["projection_fallback_rate"] = json!(1.0);
+        }
+        write_pretty_json(&after.join(MSL_RESULTS_FILE), &results).unwrap();
+        let report = build_report_from_paths(&paths_for(temp.path(), &before, &after)).unwrap();
+        let bands = report.band_transitions.transitions().unwrap();
+        assert_eq!(bands.band_changed.len(), 2);
+        assert!(
+            bands
+                .band_changed
+                .iter()
+                .all(|row| row.after_band == BandLabel::Fallback)
+        );
+        assert_eq!(report.counts.near_to_high_agreement, 0);
+        assert_eq!(report.counts.high_to_non_high_agreement, 1);
+        assert_eq!(
+            report.high_to_non_high_agreement[0].after.trace_band,
+            Some(BandLabel::Fallback)
+        );
+    }
+
+    #[test]
+    fn a_metric_for_another_model_cannot_establish_agreement() {
+        let results = results_payload(&[("A", "sim_ok")]);
+        let trace = json!({"models": {"A": trace_metric("B", 8, 0, 0)}});
+        let error = collect_model_states(&results, Some(&trace)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("trace metric for `A` identifies `B`")
+        );
     }
 
     /// Two synthetic certifications where `Left` is strict-high in the first run
@@ -1331,7 +1340,7 @@ mod tests {
     }
 
     fn states<const N: usize>(
-        entries: [(&str, &str, &str, Option<&str>); N],
+        entries: [(&str, &str, &str, Option<BandLabel>); N],
     ) -> IndexMap<String, ModelPhaseState> {
         entries
             .into_iter()
@@ -1341,7 +1350,7 @@ mod tests {
                     ModelPhaseState {
                         phase_reached: phase.to_string(),
                         sim_status: sim.to_string(),
-                        trace_band: trace.map(ToOwned::to_owned),
+                        trace_band: trace,
                     },
                 )
             })

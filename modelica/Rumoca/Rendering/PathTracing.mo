@@ -93,4 +93,10 @@ derivatives, triangle acceleration, and direct sampling of finite emitters requi
 separate algorithms.</p>
 </html>"));
   end diffusePath;
+  annotation(Documentation(info="<html>
+<p>Trace one unit ray from an eye position in metres with
+<a href=\"modelica://Rumoca.Rendering.PathTracing.diffusePath\">diffusePath</a>. Each sphere
+needs a three-coordinate centre, positive radius and linear RGB reflectance. Average
+independent paths in linear RGB before applying a display transform.</p>
+</html>"));
 end PathTracing;

@@ -9,6 +9,11 @@ package GUI "Shared host actions for simulation viewers"
     parameter String alternate="" "Optional controller button";
     parameter String label "Accessible name and purpose";
     parameter String gesture="press" "press or hold";
+    annotation(Documentation(info="<html>
+<p>The slot counts clockwise from one at the upper left. The active page determines the
+caption and action for that slot. Set the accessible label independently of the short caption.
+The default gesture is a press.</p>
+</html>"));
   end PanelKey;
 
   record Annunciator "Framed message when a readout exceeds its threshold"
@@ -20,6 +25,10 @@ package GUI "Shared host actions for simulation viewers"
     parameter Integer width(min=1);
     parameter Integer height(min=1);
     parameter Integer textSize(min=1);
+    annotation(Documentation(info="<html>
+<p>Choose a signal and a threshold in that signal’s units. Position the message by its
+horizontal and vertical centre in logical pixels. The default threshold is zero.</p>
+</html>"));
   end Annunciator;
 
   record Visor "Head-relative flight readouts away from the fixed instrument glass"
@@ -1350,4 +1359,11 @@ package GUI "Shared host actions for simulation viewers"
     parameter HardwareSetup hardwareText;
     parameter SessionStartup startup;
   end Launcher;
+  annotation(Documentation(info="<html>
+<p>The host supplies observations and draws the controls. Use
+<a href=\"modelica://Rumoca.GUI.Chart\">Chart</a> for local distances in metres,
+<a href=\"modelica://Rumoca.GUI.Inspection\">Inspection</a> for screen coordinates and
+<a href=\"modelica://Rumoca.GUI.FrameRate\">FrameRate</a> to distinguish presented frames from
+changes in simulation state.</p>
+</html>"));
 end GUI;

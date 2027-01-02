@@ -2,13 +2,6 @@
 //! targets a scope selects, and retargeting calls and member references onto
 //! the selected implementations.
 
-use super::*;
-use crate::path_utils::{enclosing_scope, leaf_segment};
-use crate::source_spans::required_location_span;
-use rumoca_core::{ComponentPath, ExpressionRewriter, StatementRewriter};
-use rumoca_ir_ast::ExpressionTransformer;
-use rustc_hash::FxHashSet;
-
 mod constructor_aliases;
 mod exact_identity_queries;
 mod expression_rewrite;
@@ -26,6 +19,15 @@ mod replaceable_modifiers;
 mod rewrite_context;
 mod scoped_member_name;
 mod selected_owners;
+#[cfg(test)]
+mod tests;
+
+use super::*;
+use crate::path_utils::{enclosing_scope, leaf_segment};
+use crate::source_spans::required_location_span;
+use rumoca_core::{ComponentPath, ExpressionRewriter, StatementRewriter};
+use rumoca_ir_ast::ExpressionTransformer;
+use rustc_hash::FxHashSet;
 
 pub(crate) use constructor_aliases::collect_component_constructor_aliases;
 use constructor_aliases::{
@@ -52,7 +54,7 @@ use function_selection::{
     CallOccurrenceIdentity, FunctionSelection, ResolvedFunctionRewrite,
     resolve_exact_function_rewrite,
 };
-pub(crate) use member_calls::*;
+use member_calls::*;
 use member_references::resolve_override_member_name;
 use named_args::{named_function_arg, named_function_arg_names};
 pub(crate) use override_map::build_component_override_map;
@@ -84,9 +86,6 @@ use replaceable_modifiers::{append_replaceable_function_modifier_args, single_co
 pub(crate) use rewrite_context::FunctionOverrideRewriteContext;
 use scoped_member_name::scoped_override_component_member_name;
 pub(crate) use selected_owners::SelectedOwners;
-
-#[cfg(test)]
-mod tests;
 
 pub(crate) fn rewrite_function_overrides_in_expression_with_ctx(
     expr: &mut Expression,

@@ -42,18 +42,37 @@ impl<ParseError> From<io::Error> for ToolConfigError<ParseError> {
 }
 
 /// Find the nearest ancestor file whose name appears in caller priority order.
-#[must_use]
-pub fn find_nearest_named_config(start_dir: &Path, names: &[&str]) -> Option<PathBuf> {
-    let mut current = start_dir.to_path_buf();
+/// The project path is absolute before walking; a relative filename therefore
+/// sees exactly the same configuration as its absolute form. Resolve symlinks
+/// in the starting directory, as the compiler does for on-disk source roots.
+pub fn find_nearest_named_config(start_dir: &Path, names: &[&str]) -> io::Result<Option<PathBuf>> {
+    let start = if start_dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        start_dir
+    };
+    let mut current = match std::fs::canonicalize(start) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::path::absolute(start)?,
+        Err(error) => return Err(error),
+    };
     loop {
         for name in names {
             let candidate = current.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
+            match std::fs::metadata(&candidate) {
+                Ok(metadata) if metadata.is_file() => return Ok(Some(candidate)),
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("configuration path is not a file: {}", candidate.display()),
+                    ));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
             }
         }
         if !current.pop() {
-            return None;
+            return Ok(None);
         }
     }
 }

@@ -29,8 +29,7 @@ mod continuous_tensor;
 mod dae_faults;
 use continuous_rows::{ContinuousRowIndex, index_continuous_rows};
 mod events;
-mod fmi_dae_mode;
-pub(crate) use fmi_dae_mode::prepare_fmi_dae_mode as lower_fmi_dae_mode;
+pub(crate) mod fmi_dae_mode;
 pub(crate) mod fold_carry;
 mod implicit_derivative;
 mod initial_discrete;
@@ -57,6 +56,7 @@ pub(crate) fn lower_solve_problem(
     primary: Option<&solve::SolveProblem>,
     profile: crate::RefreshProfile,
     arithmetic: crate::SolveModelArithmetic,
+    mode: Option<&mut Option<solve::fmi::FmiDaeModeOutcome>>,
 ) -> Result<
     (
         solve::SolveProblem,
@@ -123,7 +123,7 @@ pub(crate) fn lower_solve_problem(
         &mut events,
         event_transactions,
     )?;
-    let pure_calls = lowered.pure_calls.borrow_mut().finish();
+    let pure_calls = lowered.finish_calls(mode, view, &structural, &derivatives, manifold);
     let mut problem = solve::SolveProblem {
         schema_version: solve::SOLVE_SCHEMA_VERSION,
         layout: lowered.layout,
@@ -1561,11 +1561,8 @@ fn lower_implicit_tensor_derivative<'dae>(
     let output_start = contiguous_state_output(layout, form.state, form.rows, span)?;
     let (matrix_start, rhs_start, next_reg, setup_ops) =
         ScalarCompiler::new(view, layout, None).packed_pair(form.matrix, form.rhs)?;
-    let provenance =
-        solve::PatternProvenance::derived(solve::PatternDerivation::ConservativeFull, span)
-            .map_err(|error| LowerError::non_computable(error.to_string(), span))?;
-    let matrix_pattern = solve::StructuralPattern::full(form.rows, form.rows, provenance)
-        .map_err(|error| LowerError::non_computable(error.to_string(), span))?;
+    let matrix_pattern =
+        implicit_derivative::square_matrix_pattern(form.rows, matrix_start, &setup_ops, span)?;
     Ok(Some(ImplicitTensorDerivative {
         node: solve::ComputeNode::LinSolve {
             setup_ops,

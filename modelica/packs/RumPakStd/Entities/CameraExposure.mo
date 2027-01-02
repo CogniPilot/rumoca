@@ -7,6 +7,11 @@ block CameraExposure "Pinhole exposure stamped and latched on the simulation clo
     Real exposurePosition[3](each unit="m");
     Real exposureBasis[3,3];
     Real exposureIntrinsics[4];
+    annotation(Documentation(info="<html>
+<p>The position vector uses metres in world coordinates. The three columns of the basis
+describe optical right, down and forward. Intrinsics are fx, fy, cx and cy in pixels from the
+top-left image edge. Both times use seconds.</p>
+</html>"));
   end Frame;
   output Frame frame=Frame(frameNumber,exposureTime,nextExposureTime,
     exposurePosition,exposureBasis,exposureIntrinsics);
@@ -33,4 +38,9 @@ equation
     exposureBasis=cameraToWorld;
     exposureIntrinsics=intrinsics;
   end when;
+  annotation(Documentation(info="<html>
+<p>At the default 30 frames per second, consecutive exposure times differ by 1/30 s. The model
+latches position, basis and intrinsics at initialization and when the frame number changes. A
+frame number of zero marks the interval before the first exposure.</p>
+</html>"));
 end CameraExposure;

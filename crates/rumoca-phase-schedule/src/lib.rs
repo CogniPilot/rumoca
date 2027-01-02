@@ -48,12 +48,32 @@ pub struct Timing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schedule {
     /// Timings in input order.
-    pub groups: Vec<Timing>,
+    groups: Vec<Timing>,
     /// The latest finish time, or zero for an empty deployment.
-    pub makespan_ns: u64,
+    makespan_ns: u64,
     /// One longest chain of dependency or resource edges, in execution order.
     /// Equal finishes favor the largest group index, including at the final node.
-    pub critical_path: Vec<usize>,
+    critical_path: Vec<usize>,
+}
+
+impl Schedule {
+    pub fn groups(&self) -> &[Timing] {
+        &self.groups
+    }
+
+    pub const fn makespan_ns(&self) -> u64 {
+        self.makespan_ns
+    }
+
+    /// The issued longest path. Consumers cannot alter its coordinates:
+    ///
+    /// ```compile_fail
+    /// # let mut plan = rumoca_phase_schedule::schedule::<u8>(&[]).unwrap();
+    /// plan.critical_path.push(100);
+    /// ```
+    pub fn critical_path(&self) -> &[usize] {
+        &self.critical_path
+    }
 }
 
 /// All indices refer to the supplied group order.

@@ -409,9 +409,11 @@ fn checked_native_messages_keep_the_source_binding_across_repeated_invocations()
         pure_calls: table.clone(),
         ..Default::default()
     };
+    model.problem.layout = rumoca_ir_solve::VarLayout::from_parts(Default::default(), 0, 1);
+    model.parameters = rumoca_ir_solve::SolveInitialValues::repeat(0., 1).unwrap();
     model.problem.events.action_conditions = block;
     model.problem.events.actions = vec![action(&site)];
-    let source = rumoca_ir_solve::SolveExecutionSource::new(model);
+    let source = rumoca_ir_solve::SolveExecutionSource::new(model).unwrap();
     let calls = compile_pure_call_table(&table).unwrap();
     let compiled = crate::compile_event_observation(
         source
@@ -555,7 +557,7 @@ fn compile_observation_of(table: &SolvePureCallTable) -> Result<(), CompileError
     model
         .validate()
         .expect("the compact observation model is valid");
-    let source = rumoca_ir_solve::SolveExecutionSource::new(model);
+    let source = rumoca_ir_solve::SolveExecutionSource::new(model).unwrap();
     let calls = compile_pure_call_table(table).unwrap();
     assert!(
         calls

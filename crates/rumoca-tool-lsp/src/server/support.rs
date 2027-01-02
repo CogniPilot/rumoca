@@ -4,15 +4,14 @@ use rumoca_compile::compile::{SessionCacheStatsSnapshot, SourceRootStatusSnapsho
 // Scenario (`rumoca-scenario.toml`) config command JSON shaping is owned by `rumoca-compile`
 // so the LSP server and the browser editor bindings share one implementation.
 pub(super) use rumoca_compile::scenario::{
-    codegen_config_from_json, codegen_config_to_json, normalize_solver_opt,
-    parse_fallback_simulation, parse_views_payload, scenario_config_full_to_json,
-    scenario_config_response, scenario_config_text_from_json, simulation_override_from_json,
+    codegen_config_from_json, codegen_config_to_json, parse_fallback_simulation,
+    parse_views_payload, scenario_config_text_from_json, simulation_override_from_json,
     simulation_preset_to_json, simulation_settings_to_json, source_roots_from_json,
     source_roots_to_json, visualization_views_to_json,
 };
 use std::fs::OpenOptions;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub(super) struct WorkspaceSymbolTimingBreakdown {
@@ -188,88 +187,55 @@ pub(super) async fn maybe_log_completion_debug(client: &Client, message: impl In
         .await;
 }
 
-pub(super) fn write_completion_timing_summary(
-    summary: &CompletionTimingSummary,
-    explicit_path: Option<&Path>,
-) {
-    let Some(path) = timing_output_path(explicit_path) else {
+// Timing files are optional. Keep each JSONL record, including its newline,
+// together for concurrent requests appending to the same path.
+fn append_timing_record(summary: &impl serde::Serialize, path: Option<&Path>) {
+    let Some(path) = path else {
         return;
     };
     let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
         return;
     };
-    let Ok(payload) = serde_json::to_string(summary) else {
+    let Ok(mut record) = serde_json::to_vec(summary) else {
         return;
     };
-    let _ = writeln!(file, "{payload}");
+    record.push(b'\n');
+    let _ = file.write_all(&record);
+}
+
+pub(super) fn write_completion_timing_summary(
+    summary: &CompletionTimingSummary,
+    explicit_path: Option<&Path>,
+) {
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_completion_progress_summary(
     summary: &CompletionProgressSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_diagnostics_timing_summary(
     summary: &DiagnosticsTimingSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_navigation_timing_summary(
     summary: &NavigationTimingSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn write_startup_timing_summary(
     summary: &StartupTimingSummary,
     explicit_path: Option<&Path>,
 ) {
-    let Some(path) = timing_output_path(explicit_path) else {
-        return;
-    };
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
-        return;
-    };
-    let Ok(payload) = serde_json::to_string(summary) else {
-        return;
-    };
-    let _ = writeln!(file, "{payload}");
-}
-
-fn timing_output_path(explicit_path: Option<&Path>) -> Option<PathBuf> {
-    explicit_path.map(Path::to_path_buf)
+    append_timing_record(summary, explicit_path);
 }
 
 pub(super) fn diagnostics_trigger_label(trigger: DiagnosticsTrigger) -> &'static str {
@@ -373,6 +339,8 @@ pub(super) struct SimulationRequestSettings {
     pub(super) solver: String,
     pub(super) t_end: f64,
     pub(super) dt: Option<f64>,
+    pub(super) atol: Option<f64>,
+    pub(super) rtol: Option<f64>,
     pub(super) source_root_paths: Vec<String>,
     pub(super) parameter_overrides: Vec<(String, f64)>,
 }
@@ -384,6 +352,8 @@ pub(super) fn simulation_request_settings_from_effective(
         solver: settings.solver.clone(),
         t_end: settings.t_end,
         dt: settings.dt,
+        atol: settings.atol,
+        rtol: settings.rtol,
         source_root_paths: settings.source_root_paths.clone(),
         parameter_overrides: Vec::new(),
     }
@@ -393,41 +363,38 @@ pub(super) fn parse_simulation_request_settings(
     value: Option<&Value>,
 ) -> Option<SimulationRequestSettings> {
     let obj = value?.as_object()?;
-    let solver = normalize_solver_opt(
-        obj.get("solver")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    )
-    .unwrap_or_else(|| "auto".to_string());
-    let t_end = obj
-        .get("tEnd")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(10.0);
-    let dt = normalize_dt_opt(obj.get("dt").and_then(Value::as_f64));
-    let source_root_paths = obj
-        .get("sourceRootPaths")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let solver = match obj.get("solver") {
+        None => "auto",
+        Some(raw) => rumoca_core::canonical_solver_name(raw.as_str()?).ok()?,
+    }
+    .to_string();
+    let optional_number = |name: &str| -> Option<Option<f64>> {
+        match obj.get(name) {
+            None | Some(Value::Null) => Some(None),
+            Some(value) => value.as_f64().map(Some),
+        }
+    };
+    let t_end = optional_number("tEnd")?.unwrap_or(10.0);
+    let dt = optional_number("dt")?;
+    let atol = optional_number("atol")?;
+    let rtol = optional_number("rtol")?;
+    rumoca_core::scenario_config::validate_scenario_sim_numbers(Some(t_end), dt, atol, rtol)
+        .ok()?;
+    let source_root_paths = if obj.contains_key("sourceRootPaths") {
+        source_roots_from_json(value?)?
+    } else {
+        Vec::new()
+    };
     let parameter_overrides = match obj.get("parameterOverrides") {
         Some(Value::Object(values)) => values
             .iter()
-            .filter_map(|(name, value)| {
+            .map(|(name, value)| {
                 value
                     .as_f64()
                     .filter(|v| v.is_finite())
                     .map(|v| (name.clone(), v))
             })
-            .collect(),
+            .collect::<Option<Vec<_>>>()?,
         Some(_) => return None,
         None => Vec::new(),
     };
@@ -435,6 +402,8 @@ pub(super) fn parse_simulation_request_settings(
         solver,
         t_end,
         dt,
+        atol,
+        rtol,
         source_root_paths,
         parameter_overrides,
     })
@@ -456,16 +425,10 @@ pub(super) fn find_open_workspace_document_for_model(
             .iter()
             .any(|candidate| candidate == model)
         {
-            return Url::from_file_path(&uri)
-                .ok()
-                .or_else(|| Url::parse(&uri).ok());
+            return crate::helpers::session_document_url(&uri);
         }
     }
     None
-}
-
-pub(super) fn normalize_dt_opt(value: Option<f64>) -> Option<f64> {
-    value.filter(|v| v.is_finite() && *v > 0.0)
 }
 
 #[cfg(test)]
@@ -657,10 +620,14 @@ pub(super) fn is_scenario_config_uri(uri: &Url) -> bool {
 }
 
 pub(super) fn session_document_uri_key(uri: &Url) -> String {
-    if let Ok(path) = uri.to_file_path() {
+    if uri.scheme() == "file"
+        && let Ok(path) = uri.to_file_path()
+    {
         return path.to_string_lossy().to_string();
     }
-    uri.path().to_string()
+    // Notebook cells differ by fragment, embedded Modelica blocks by authority.
+    // Only a local file has an identity that can be reduced to a path.
+    uri.to_string()
 }
 
 #[cfg(test)]

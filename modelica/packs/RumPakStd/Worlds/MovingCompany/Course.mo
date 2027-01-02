@@ -125,4 +125,12 @@ package Course "Individual lanes of the stair and carton curriculum"
     pickupN=y+dy*offset;
     yaw=atan2(dy,dx);
   end Pickup;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.MovingCompany.Course.Catalog\">Catalog</a> defines
+4096 lanes. <a href=\"modelica://RumPakStd.Worlds.MovingCompany.Course.Lane\">Lane</a>
+varies flight geometry and handedness independently of carton dimensions. Use
+<a href=\"modelica://RumPakStd.Worlds.MovingCompany.Course.FlightPlan\">FlightPlan</a>
+to recover the route and bounds. Lane zero uses the imported stairs and serves as a
+reference when comparing generated lanes.</p>
+</html>"));
 end Course;

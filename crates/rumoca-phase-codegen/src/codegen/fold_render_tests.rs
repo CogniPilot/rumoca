@@ -404,3 +404,99 @@ fn a_run_time_window_patch_matches_the_linked_evaluator_bit_for_bit() {
     let actual = run_c(&render(block, 4));
     assert_eq!(actual, expected, "C {actual:?} vs evaluator {expected:?}");
 }
+
+#[test]
+fn guarded_fold_adds_only_its_activation_to_the_fold_schema() {
+    use super::scalar_program_plan::{op_field, op_keys};
+    use minijinja::Value;
+
+    let program = accumulate();
+    let plain = LinearOp::FunctionFold {
+        dst_start: 6,
+        initial_start: 1,
+        capture_start: 0,
+        program: Arc::clone(&program),
+    };
+    let guarded = LinearOp::GuardedFunctionFold {
+        dst_start: 6,
+        initial_start: 1,
+        capture_start: 0,
+        activation: 3,
+        program,
+    };
+    let mut fields = vec![
+        "kind",
+        "dst",
+        "initial_start",
+        "capture_start",
+        "carried_count",
+        "capture_count",
+        "register_count",
+        "domain",
+        "update",
+        "continuation",
+    ];
+    assert_eq!(op_keys(&plain), fields);
+    fields.insert(4, "activation");
+    assert_eq!(op_keys(&guarded), fields);
+    assert_eq!(op_field(&plain, None, "activation"), None);
+    assert_eq!(op_field(&guarded, None, "activation"), Some(Value::from(3)));
+    for op in [&plain, &guarded] {
+        for (field, expected) in [
+            ("initial_start", 1),
+            ("capture_start", 0),
+            ("carried_count", 2),
+            ("capture_count", 1),
+        ] {
+            assert_eq!(op_field(op, None, field), Some(Value::from(expected)));
+        }
+        assert!(op_field(op, None, "continuation").unwrap().is_none());
+        assert_eq!(op_field(op, None, "condition"), None);
+    }
+}
+
+#[test]
+fn indexed_loads_share_the_ordered_address_schema() {
+    use super::scalar_program_plan::{op_field, op_keys};
+    use minijinja::Value;
+
+    let dimensions: Box<[u32]> = vec![3].into();
+    let indices: Box<[TensorIndex]> = vec![TensorIndex::Runtime(1)].into();
+    for op in [
+        LinearOp::LoadIndexedRegister {
+            dst: 8,
+            base: 2,
+            stride: 2,
+            dimensions: dimensions.clone(),
+            indices: indices.clone(),
+        },
+        LinearOp::LoadIndexedFoldCarried {
+            dst: 8,
+            base: 2,
+            stride: 2,
+            dimensions: dimensions.clone(),
+            indices: indices.clone(),
+        },
+        LinearOp::LoadIndexedFoldCapture {
+            dst: 8,
+            base: 2,
+            stride: 2,
+            dimensions: dimensions.clone(),
+            indices: indices.clone(),
+        },
+    ] {
+        assert_eq!(
+            op_keys(&op),
+            ["kind", "dst", "base", "stride", "dimensions", "indices"]
+        );
+        for (field, expected) in [
+            ("base", Value::from(2)),
+            ("stride", Value::from(2)),
+            ("dimensions", Value::from_serialize(&dimensions)),
+            ("indices", Value::from_serialize(&indices)),
+        ] {
+            assert_eq!(op_field(&op, None, field), Some(expected));
+        }
+        assert_eq!(op_field(&op, None, "index_ref"), None);
+    }
+}

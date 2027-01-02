@@ -29,23 +29,40 @@ impl Resolver {
     }
 
     /// Resolve every class's imports as one idempotent scope update.
-    pub(crate) fn resolve_imports_all(&mut self, def: &ast::StoredDefinition, emit_errors: bool) {
-        for class in def.classes.values() {
+    pub(crate) fn resolve_imports_all(
+        &mut self,
+        def: &mut ast::StoredDefinition,
+        emit_errors: bool,
+    ) {
+        for class in def.classes.values_mut() {
             self.resolve_class_imports(class, emit_errors);
         }
     }
 
-    fn resolve_class_imports(&mut self, class: &ast::ClassDef, emit_errors: bool) {
+    fn resolve_class_imports(&mut self, class: &mut ast::ClassDef, emit_errors: bool) {
         let scope = class
             .scope_id
             .expect("class scope must be constructed during registration");
         let imports = class
             .imports
-            .iter()
-            .filter_map(|import| self.resolve_import(import, emit_errors))
+            .iter_mut()
+            .filter_map(|import| {
+                let resolved = self.resolve_import(import, emit_errors)?;
+                let path = match import {
+                    ast::Import::Qualified { path, .. }
+                    | ast::Import::Renamed { path, .. }
+                    | ast::Import::Unqualified { path, .. }
+                    | ast::Import::Selective { path, .. } => path,
+                };
+                if let Some((ids, target)) = self.resolve_import_path(path) {
+                    path.def_id = Some(target);
+                    path.resolved_path = ids;
+                }
+                Some(resolved)
+            })
             .collect();
         self.scope_tree.set_imports(scope, imports);
-        for nested in class.classes.values() {
+        for nested in class.classes.values_mut() {
             self.resolve_class_imports(nested, emit_errors);
         }
     }
@@ -112,11 +129,15 @@ impl Resolver {
         // the class would find itself and trigger a false circular inheritance error.
         //
         // Direct self-extension is refused here. Phase 3 checks longer cycles.
-        let def_id =
-            self.resolve_qualified_name_excluding(base_name, scope, Some(current_class_def_id));
+        let path = self.resolve_qualified_name_path(base_name, scope, Some(current_class_def_id));
 
-        match def_id {
-            Some(base_def_id) => {
+        match path {
+            Some(path) => {
+                let Some(&base_def_id) = path.last() else {
+                    return;
+                };
+                extend.base_name.def_id = Some(base_def_id);
+                extend.base_name.resolved_path = path;
                 self.record_resolved_base(extend, current_class_def_id, base_def_id, emit_errors)
             }
             None => {
@@ -161,6 +182,8 @@ impl Resolver {
         if let Some(inherited_def_id) =
             self.try_inherited_member_lookup(&extend.base_name, current_class_def_id)
         {
+            extend.base_name.def_id = Some(inherited_def_id);
+            extend.base_name.resolved_path = vec![inherited_def_id];
             self.record_extends_result(extend, current_class_def_id, inherited_def_id, emit_errors);
             self.stats.extends_inherited += 1;
             return;
@@ -190,7 +213,7 @@ impl Resolver {
         current_class_def_id: DefId,
     ) -> Option<DefId> {
         // Only applies to simple (single-part) names
-        if base_name.name.len() != 1 {
+        if base_name.absolute || base_name.name.len() != 1 {
             return None;
         }
 
@@ -369,19 +392,21 @@ impl Resolver {
     }
 
     fn resolve_import_path(&self, path: &ast::Name) -> Option<(Vec<DefId>, DefId)> {
-        if path.name.is_empty() {
-            return None;
-        }
+        self.resolve_import_segments(path.name.iter().map(|token| token.text.as_ref()))
+    }
 
-        let first_part = &path.name[0].text;
-        let first_path = ComponentPath::from_flat_path(first_part);
+    pub(crate) fn resolve_import_segments<'a>(
+        &self,
+        mut segments: impl Iterator<Item = &'a str>,
+    ) -> Option<(Vec<DefId>, DefId)> {
+        let first_path = ComponentPath::from_flat_path(segments.next()?);
         // MLS §13.2.2: unlike ordinary lexical lookup, every import path
         // starts by resolving its first segment in the top-level scope.
         let mut current_def_id = self.scope_tree.lookup_local(ScopeId::GLOBAL, &first_path)?;
         let mut path_ids = vec![current_def_id];
 
-        for part in path.name.iter().skip(1) {
-            current_def_id = self.lookup_class_member(current_def_id, &part.text)?;
+        for part in segments {
+            current_def_id = self.lookup_class_member(current_def_id, part)?;
             path_ids.push(current_def_id);
         }
 

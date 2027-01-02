@@ -47,21 +47,23 @@ mod external_object;
 pub mod instance;
 mod lexical_names;
 mod modelica;
-mod predefined;
-pub use component_modifications::{
-    DeriveResult, ModificationDeriveError, check_extend_modifications,
-};
 mod modification_merge;
-pub use modification_merge::{ClassifyNested, MergeRefusal, NestedArguments};
 mod nodes;
 mod operator_record;
+mod predefined;
 pub mod scope;
 mod scope_view;
 mod semantic_identity;
 mod source_identity;
 pub mod state_machines;
+#[cfg(test)]
+mod transitive_nonreplaceability_tests;
 pub mod types;
 pub mod visitor;
+pub use component_modifications::{
+    DeriveResult, ModificationDeriveError, check_extend_modifications,
+};
+pub use modification_merge::{ClassifyNested, MergeRefusal, NestedArguments};
 
 use indexmap::{IndexMap, IndexSet};
 use rumoca_core::{
@@ -96,6 +98,7 @@ pub use operator_record::{
 pub use predefined::{PredefinedIds, PredefinedIntrinsicIds};
 pub use semantic_identity::{
     classes_are_semantically_compatible, components_are_semantically_compatible,
+    expressions_are_equivalent,
 };
 
 // Re-export key types from submodules
@@ -753,6 +756,3 @@ impl std::ops::DerefMut for TypedTree {
         &mut self.0
     }
 }
-
-#[cfg(test)]
-mod transitive_nonreplaceability_tests;

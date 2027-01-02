@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Examples.Sensors;
 // Evaluate this pure gate before consuming any independent GPS uniform draws.
 // An inclusive demonstration roof volume, not an RF/satellite visibility model.
-model SensorAvailability
+model SensorAvailability "Test a position against inclusive roof volumes"
   input Real positionTruth[3] = {0.0,0.0,1.5};
   input Real roofEnabled = 1.0;
   input Real roofMinimum[3] = {35.8,-5.2,0.0};
@@ -36,4 +36,9 @@ equation
     abs(roofCount-floor(roofCount)) <= 0.0 and sum(roofBoundsValid) >= maximumRoofs) then 1.0 else 0.0;
   gpsAvailable = if noEvent(roofConfigurationValid < 0.5 or
     (roofEnabled > 0.5 and sum(roofContains) > 0.0)) then 0.0 else 1.0;
+  annotation(Documentation(info="<html>
+<p>The coverage test treats up to three axis-aligned roofs as binary masks. A point on the
+boundary counts as inside. This geometric test omits radio propagation and partial
+attenuation.</p>
+</html>"));
 end SensorAvailability;

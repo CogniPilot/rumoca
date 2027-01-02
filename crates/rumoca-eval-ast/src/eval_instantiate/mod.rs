@@ -6,16 +6,6 @@
 //! - Enum comparisons for parameter-based conditions
 //! - StateSelect parsing from annotations
 
-use crate::ast_scalar::{self, AstScalarContext};
-use rumoca_core::{
-    IntegerBinaryOperator, eval_integer_binary as eval_common_integer_binary,
-    eval_integer_div_builtin,
-};
-use rumoca_ir_ast as ast;
-use rumoca_ir_ast::AstIndexMap as IndexMap;
-use rustc_hash::FxHashMap;
-use std::borrow::Cow;
-
 mod array_indices;
 mod boolean_attribute;
 mod class_lookup;
@@ -27,6 +17,16 @@ mod record_integers;
 mod scoped_condition;
 #[cfg(test)]
 mod short_function_name_tests;
+
+use crate::ast_scalar::{self, AstScalarContext};
+use rumoca_core::{
+    IntegerBinaryOperator, eval_integer_binary as eval_common_integer_binary,
+    eval_integer_div_builtin,
+};
+use rumoca_ir_ast as ast;
+use rumoca_ir_ast::AstIndexMap as IndexMap;
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 
 pub use array_indices::{ArrayIndexTuples, array_index_tuples, generate_array_indices};
 pub use boolean_attribute::{eval_boolean_attribute_values, try_eval_uniform_boolean_attribute};
@@ -40,6 +40,7 @@ pub use component_params::{
     extract_binding, extract_bool_params_with_mods, extract_int_params_with_mods,
     extract_real_params_with_mods, parse_state_select, propagate_record_alias_integer_params,
     propagate_scoped_record_alias_integer_params, try_eval_string_expr,
+    try_eval_string_expr_with_source_scope,
 };
 pub use function_eval::{evaluate_array_dimensions, try_eval_integer_shape_expr};
 use scoped_condition::eval_scoped_string_condition_with_depth;
@@ -565,10 +566,7 @@ fn get_enum_value_with_depth(
             terminal_type: ast::TerminalType::String,
             token,
             ..
-        } => {
-            let s = token.text.trim_matches('"');
-            Some(ResolvedValueText::StringLiteral(s.to_string()))
-        }
+        } => Some(ResolvedValueText::StringLiteral(token.text.to_string())),
         ast::Expression::ComponentReference(comp_ref) => resolve_component_ref_expr(
             comp_ref,
             mod_env,
@@ -591,7 +589,44 @@ fn get_enum_value_with_depth(
         .or_else(|| {
             enum_literal::enumeration_literal_path(comp_ref, tree)
                 .map(ResolvedValueText::EnumerationLiteral)
+        })
+        .or_else(|| {
+            // Fixed declarations unaffected by package modifications have one
+            // value by declaration identity, independent of spelling.
+            let constants = ast::DeclaredConstants::from_tree(tree);
+            let binding = constants.binding_of(comp_ref)?;
+            get_enum_value_with_depth(
+                binding,
+                mod_env,
+                effective_components,
+                tree,
+                resolvers,
+                scope_prefix,
+                depth + 1,
+            )
         }),
+        ast::Expression::Binary {
+            op: rumoca_core::OpBinary::Add | rumoca_core::OpBinary::AddElem,
+            lhs,
+            rhs,
+            ..
+        } => {
+            let eval = |expr| {
+                get_enum_value_with_depth(
+                    expr,
+                    mod_env,
+                    effective_components,
+                    tree,
+                    resolvers,
+                    scope_prefix,
+                    depth + 1,
+                )?
+                .into_string_literal()
+            };
+            Some(ResolvedValueText::StringLiteral(
+                eval(lhs)?.to_string() + &eval(rhs)?,
+            ))
+        }
         ast::Expression::Parenthesized { inner, .. } => get_enum_value_with_depth(
             inner,
             mod_env,
@@ -670,6 +705,7 @@ fn resolve_component_ref_expr(
     let candidate_paths = candidate_paths_for_ref(comp_ref, dotted.as_str(), scope_prefix);
 
     lookup_exact_component_ref(
+        comp_ref.target_def_id(),
         candidate_paths.as_slice(),
         mod_env,
         effective_components,
@@ -752,12 +788,22 @@ fn candidate_paths_for_ref(
 /// `Err` when a modification names a scope the phase does not know: the
 /// caller must stop, not try another source.
 fn lookup_exact_component_ref(
+    target: Option<rumoca_core::DefId>,
     candidate_paths: &[String],
     mod_env: &ast::ModificationEnvironment,
     effective_components: &IndexMap<String, ast::Component>,
     resolvers: Resolvers<'_>,
 ) -> Result<Option<(ast::Expression, Option<String>)>, ast::UnknownScope> {
     for candidate in candidate_paths {
+        // MLS §7.2.4: a modifier may read an enclosing declaration that
+        // shares a name with a local member. Neither that member nor its
+        // applied modifications can provide the enclosing value.
+        let component = effective_components.get(candidate.as_str());
+        if let Some((requested, local)) = target.zip(component.and_then(|c| c.def_id))
+            && requested != local
+        {
+            continue;
+        }
         if let Some(mod_value) = mod_env.get(&ast::QualifiedName::from_dotted(candidate))
             && !transparent_self_modifier(candidate, &mod_value.value)
         {
@@ -768,7 +814,7 @@ fn lookup_exact_component_ref(
             };
             return Ok(Some((mod_value.value.clone(), scope)));
         }
-        if let Some(comp) = effective_components.get(candidate.as_str()) {
+        if let Some(comp) = component {
             return Ok(component_expr_for_structural_eval(comp)
                 .map(|expr| (expr.clone(), parent_dotted_scope(candidate))));
         }
@@ -972,8 +1018,7 @@ impl AstScalarContext for InstantiateScalarAdapter<'_> {
         depth: usize,
         _span: rumoca_core::Span,
     ) -> Option<i64> {
-        if function.parts.len() == 1
-            && function.parts[0].ident.text.as_ref() == "integer"
+        if predefined_integer_call(function, self.env.tree) == Some("integer")
             && let [argument] = args
         {
             let value = ast_scalar::eval_real(argument, self, scope, depth)?;
@@ -1665,6 +1710,21 @@ fn lookup_local_scalar<T: Copy>(
     local_values.get(&dotted).copied()
 }
 
+fn predefined_integer_call<'a>(
+    comp: &'a ast::ComponentReference,
+    tree: &ast::ClassTree,
+) -> Option<&'a str> {
+    let [part] = comp.parts.as_slice() else {
+        return None;
+    };
+    let target = comp.target_def_id()?;
+    let name = part.ident.text.as_ref();
+    let builtin = tree
+        .scope_tree
+        .predefined_member(&rumoca_core::ComponentPath::from_flat_path(name))?;
+    (builtin == target).then_some(name)
+}
+
 /// Evaluate a function call to an integer value during instantiation.
 ///
 /// Handles Modelica builtins (integer, mod, div, abs) and user-defined pure
@@ -1676,19 +1736,6 @@ fn eval_integer_function_call(
     depth: usize,
     local_ints: Option<&FxHashMap<String, i64>>,
 ) -> Option<i64> {
-    let func_name = comp
-        .parts
-        .iter()
-        .map(|p| p.ident.text.as_ref())
-        .collect::<Vec<_>>()
-        .join(".");
-
-    // Also try the qualified name via def_id (resolve phase may have set this)
-    let qualified_name = comp
-        .root_def_id()
-        .and_then(|did| env.tree.def_map.get(&did))
-        .cloned();
-
     let recurse = |e| {
         try_eval_integer_expr_with_depth_and_locals(
             e,
@@ -1701,43 +1748,33 @@ fn eval_integer_function_call(
         )
     };
 
-    match func_name.as_str() {
-        "integer" => {
-            // Integral arguments are unchanged. Real arguments are evaluated by
-            // the scalar adapter above so MLS floor semantics stay type-aware.
-            let val = recurse(args.first()?)?;
-            return Some(val);
+    // Dispatch only when Resolve selected that predefined declaration.
+    // In particular .div and a local div can occur in the same expression.
+    match (predefined_integer_call(comp, env.tree), args) {
+        (Some("integer"), [arg]) => return recurse(arg),
+        (Some("abs"), [arg]) => return recurse(arg)?.checked_abs(),
+        (Some("mod"), [x, y]) => {
+            return rumoca_core::eval_integer_mod_builtin(recurse(x)?, recurse(y)?);
         }
-        "mod" => {
-            // MLS §3.7.2: mod(x, y) = x - floor(x/y)*y
-            let x = recurse(args.first()?)?;
-            let y = recurse(args.get(1)?)?;
-            return rumoca_core::eval_integer_mod_builtin(x, y);
-        }
-        "div" => {
-            // MLS §3.7.2: div(x, y) = truncate(x/y)
-            let x = recurse(args.first()?)?;
-            let y = recurse(args.get(1)?)?;
-            return eval_integer_div_builtin(x, y);
-        }
-        "abs" => {
-            let x = recurse(args.first()?)?;
-            return Some(x.abs());
-        }
-        "min" => {
-            let x = recurse(args.first()?)?;
-            let y = recurse(args.get(1)?)?;
-            return Some(x.min(y));
-        }
-        "max" => {
-            let x = recurse(args.first()?)?;
-            let y = recurse(args.get(1)?)?;
-            return Some(x.max(y));
-        }
+        (Some("div"), [x, y]) => return eval_integer_div_builtin(recurse(x)?, recurse(y)?),
+        (Some("min"), [x, y]) => return Some(recurse(x)?.min(recurse(y)?)),
+        (Some("max"), [x, y]) => return Some(recurse(x)?.max(recurse(y)?)),
         _ => {}
     }
-
-    let function_def = lookup_function_definition(&func_name, qualified_name.as_deref(), env.tree)?;
+    let function_def = if let Some(target) = comp.target_def_id() {
+        env.tree
+            .get_class_by_def_id(target)
+            .filter(|class| class.class_type == rumoca_core::ClassType::Function)?
+    } else {
+        // Unresolved synthetic calls may reference a unique user definition.
+        let name = comp
+            .parts
+            .iter()
+            .map(|part| part.ident.text.as_ref())
+            .collect::<Vec<_>>()
+            .join(".");
+        lookup_function_definition(&name, None, env.tree)?
+    };
     eval_user_defined_integer_function(function_def, args, env, depth, local_ints)
 }
 

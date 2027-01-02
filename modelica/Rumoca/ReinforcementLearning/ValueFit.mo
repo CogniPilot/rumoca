@@ -17,6 +17,11 @@ package ValueFit "Value regression on a window of transitions"
   algorithm
     continuation := (1-lambda)*bootstrap + lambda*(if reset then bootstrap else following);
     target := if terminated then reward else reward+gamma*continuation;
+    annotation(Documentation(info="<html>
+<p>Work backwards from the last bootstrap value. A true termination returns just the reward.
+For a reset caused by a time limit, use the observation before reset. Reward 2, bootstrap 4
+and discount 0.9 then give 5.6 for any lambda.</p>
+</html>"));
   end lambdaReturn;
 
   function objective "Loss contribution and pullback of the mean value loss"
@@ -29,6 +34,11 @@ package ValueFit "Value regression on a window of transitions"
   algorithm
     residual := prediction-target;
     pair := {residual^2/batch, 2*residual/batch};
+    annotation(Documentation(info="<html>
+<p>The first entry contributes to the batch mean squared error and the second is its
+derivative with respect to this prediction. With four samples, prediction 3 and target 1, the
+pair is <code>{1,1}</code>.</p>
+</html>"));
   end objective;
 
   function qualityContribution "Squared prediction error and centered target"
@@ -37,6 +47,11 @@ package ValueFit "Value regression on a window of transitions"
     output Real pair[2];
   algorithm
     pair := {(prediction-target)^2,(target-targetTotal/samples)^2};
+    annotation(Documentation(info="<html>
+<p>Pass the sum of targets across the full window and its sample count. Accumulate both
+outputs across samples to compare squared prediction error with variation about the mean
+target.</p>
+</html>"));
   end qualityContribution;
 
   function quality "Mean squared error and fraction of target variance explained"
@@ -46,6 +61,11 @@ package ValueFit "Value regression on a window of transitions"
   algorithm
     metrics[1] := totals[1]/samples;
     metrics[2] := 1-metrics[1]/(totals[2]/samples+1e-12);
+    annotation(Documentation(info="<html>
+<p>The first metric is mean squared error. The second falls below zero if the error exceeds
+the target variance plus the small denominator offset. Interpret that fraction cautiously for
+nearly constant targets.</p>
+</html>"));
   end quality;
 
   function updateStatistics "Blend population statistics after a window"
@@ -63,6 +83,11 @@ package ValueFit "Value regression on a window of transitions"
     batchMean := total/samples;
     batchVariance := max(sumSquares/samples-batchMean^2,varianceFloor);
     updated := {(1-rate)*mean+rate*batchMean,(1-rate)*variance+rate*batchVariance};
+    annotation(Documentation(info="<html>
+<p>Supply the sum and sum of squares over the same window. The variance floor applies to the
+incoming population variance before blending. A rate of zero preserves the previous statistics
+and a rate of one replaces them.</p>
+</html>"));
   end updateStatistics;
 
   annotation(Documentation(info="<html>

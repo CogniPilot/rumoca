@@ -12,4 +12,9 @@ algorithm
     index:=index+(subscripts[axis]-1)*stride;
     stride:=stride*metadata.shape[axis];
   end for;
+  annotation(Documentation(info="<html>
+<p>Supply one one-based index per axis. For shape {2,3}, subscripts {2,1} select flat element
+4 in C order and element 2 in Fortran order. The result indexes decoded elements, independent
+of their byte width.</p>
+</html>"));
 end offset;

@@ -31,8 +31,6 @@ pub(crate) fn process_class_instance(
     result
 }
 
-// SPEC_0021: Exception - top-level flatten phase entry point for a class instance.
-#[allow(clippy::too_many_lines)]
 fn process_class_instance_body(
     ctx: &mut Context,
     flat: &mut Model,
@@ -42,7 +40,6 @@ fn process_class_instance_body(
     class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
 ) -> Result<(), FlattenError> {
     let prefix = &class_data.qualified_name;
-    let def_map = Some(&*tree.def_map);
     let class_scope = class_data.qualified_name.to_component_path();
     let (override_packages, override_functions) =
         override_context_for_component_path(&class_scope, component_override_map);
@@ -63,7 +60,7 @@ fn process_class_instance_body(
         override_packages,
         override_functions,
     )
-    .with_active_scope(class_scope.clone())
+    .with_active_scope(class_scope)
     .with_lexical_package_def_id(package)
     .with_component_member_scope(&component_members)
     .with_component_overrides(component_override_map);
@@ -83,175 +80,169 @@ fn process_class_instance_body(
             ));
     }
 
-    // Convert regular equations.
-    for inst_eq in &class_data.equations {
-        set_class_instance_imports_for_scope(
-            ctx,
-            class_data,
-            tree,
-            class_index,
-            ImportScope {
-                source_scope: inst_eq.source_scope.as_ref(),
-                source_scope_id: inst_eq.source_scope_id,
-                span: inst_eq.span,
-            },
-            &override_package_names,
-            &override_aliases,
-        )?;
-        let inst_eq = mark_member_function_calls_in_instance_equation(
-            inst_eq,
-            tree,
-            class_index,
-            override_functions,
-        );
-        let mut flattened = equations::flatten_equation_with_def_map(
-            ctx,
-            &inst_eq,
-            prefix,
-            def_map,
-            equations::EquationSection::Ordinary(flat),
-        )?;
-        flattened.route_branch_terminates(false);
-        attach_equation_reference_scopes(&mut flattened, class_data.instance_id)?;
-        rewrite_function_overrides_in_flattened(&mut flattened, &rewrite_ctx)?;
-        record_component_occurrences(
-            &mut flattened.equations,
-            &inst_eq,
-            class_data.instance_id,
-            tree,
-        );
-        let equation_base = flat.equations.len();
-        for eq in flattened.equations {
-            flat.add_equation(eq);
-        }
-        for mut for_eq in flattened.structured_equations {
-            for_eq.first_equation_index += equation_base;
-            flat.add_structured_equation(for_eq);
-        }
-        flat.assert_equations.extend(flattened.assert_equations);
-        flat.when_chains.extend(flattened.when_chains);
-        flat.definite_roots.extend(flattened.definite_roots);
-        flat.branches.extend(flattened.branches);
-        flat.potential_roots.extend(flattened.potential_roots);
-        flat.parameter_branch_selections
-            .extend(flattened.parameter_branch_selections);
-    }
-
-    // Convert initial equations (when-equations are rejected per EQN-006).
-    for inst_eq in &class_data.initial_equations {
-        set_class_instance_imports_for_scope(
-            ctx,
-            class_data,
-            tree,
-            class_index,
-            ImportScope {
-                source_scope: inst_eq.source_scope.as_ref(),
-                source_scope_id: inst_eq.source_scope_id,
-                span: inst_eq.span,
-            },
-            &override_package_names,
-            &override_aliases,
-        )?;
-        let inst_eq = mark_member_function_calls_in_instance_equation(
-            inst_eq,
-            tree,
-            class_index,
-            override_functions,
-        );
-        if matches!(&inst_eq.equation, rumoca_ir_ast::Equation::When(_)) {
-            return Err(FlattenError::unsupported_equation(
-                "when-equations are not allowed in initial equations (MLS §8.6)",
-                inst_eq.span,
-            ));
-        }
-
-        let mut flattened = equations::flatten_equation_with_def_map(
-            ctx,
-            &inst_eq,
-            prefix,
-            def_map,
-            equations::EquationSection::Initial,
-        )?;
-        if !flattened.when_chains.is_empty() {
-            return Err(FlattenError::unsupported_equation(
-                "when-equations are not allowed in initial equations (MLS §8.6)",
-                inst_eq.span,
-            ));
-        }
-        flattened.route_branch_terminates(true);
-        attach_equation_reference_scopes(&mut flattened, class_data.instance_id)?;
-        rewrite_function_overrides_in_flattened(&mut flattened, &rewrite_ctx)?;
-        record_component_occurrences(
-            &mut flattened.equations,
-            &inst_eq,
-            class_data.instance_id,
-            tree,
-        );
-        let equation_base = flat.initial_equations.len();
-        for eq in flattened.equations {
-            flat.add_initial_equation(eq);
-        }
-        for mut for_eq in flattened.structured_equations {
-            for_eq.first_equation_index += equation_base;
-            flat.add_initial_structured_equation(for_eq);
-        }
-        flat.initial_assert_equations
-            .extend(flattened.assert_equations);
-        flat.parameter_branch_selections
-            .extend(flattened.parameter_branch_selections);
-        flat.when_chains.extend(flattened.when_chains);
-    }
-
-    // Regular and initial sections have identical lowering semantics; their
-    // destination collections preserve the Modelica section distinction.
-    let mut lower_algorithm_sections =
-        |sections: &[Vec<InstanceStatement>]| -> Result<Vec<Algorithm>, FlattenError> {
-            let mut lowered = Vec::with_capacity(sections.len());
-            for inst_algs in sections {
-                set_class_instance_imports_for_statement_block(
-                    ctx,
-                    class_data,
-                    tree,
-                    class_index,
-                    inst_algs,
-                    &override_package_names,
-                    &override_aliases,
-                )?;
-                let inst_algs = mark_member_function_calls_in_instance_statements(
-                    inst_algs,
-                    tree,
-                    class_index,
-                    override_functions,
-                );
-                let instance_name = ctx.instance_name_for_prefix(prefix);
-                let mut flat_alg = flatten_algorithm_section(
-                    &inst_algs,
-                    prefix,
-                    &ctx.current_imports,
-                    &tree.source_map,
-                    instance_name.as_deref(),
-                    ctx.predefined_string_declaration,
-                    class_index.predefined().intrinsics(),
-                )?;
-                algorithms::qualify_write_targets_with_owner_path(
-                    &mut flat_alg,
-                    &owner_instance_path,
-                )?;
-                attach_statement_reference_scopes(
-                    &mut flat_alg.statements,
-                    class_data.instance_id,
-                )?;
-                rewrite_function_overrides_in_algorithm(&mut flat_alg, &rewrite_ctx)?;
-                lowered.push(flat_alg);
-            }
-            Ok(lowered)
-        };
+    let sections = ClassSections {
+        class_data,
+        tree,
+        class_index,
+        rewrite: rewrite_ctx,
+        override_package_names,
+        override_aliases,
+        owner_instance_path,
+    };
+    sections.lower_equations(ctx, flat)?;
     flat.algorithms
-        .extend(lower_algorithm_sections(&class_data.algorithms)?);
+        .extend(sections.lower_algorithms(ctx, &class_data.algorithms)?);
     flat.initial_algorithms
-        .extend(lower_algorithm_sections(&class_data.initial_algorithms)?);
-
+        .extend(sections.lower_algorithms(ctx, &class_data.initial_algorithms)?);
     Ok(())
+}
+
+/// All sections of one instance share its member selections and lexical package.
+/// Imports still follow the source scope of each equation or statement block.
+struct ClassSections<'a> {
+    class_data: &'a ClassInstanceData,
+    tree: &'a ClassTree,
+    class_index: &'a rumoca_ir_ast::ClassDefIndex<'a>,
+    rewrite: FunctionOverrideRewriteContext<'a>,
+    override_package_names: Vec<String>,
+    override_aliases: Vec<(String, String)>,
+    owner_instance_path: Vec<rumoca_core::ComponentRefPart>,
+}
+
+impl ClassSections<'_> {
+    fn lower_equations(&self, ctx: &mut Context, flat: &mut Model) -> Result<(), FlattenError> {
+        for eq in &self.class_data.equations {
+            let lowered =
+                self.lower_equation(ctx, eq, equations::EquationSection::Ordinary(flat))?;
+            let base = flat.equations.len();
+            for equation in lowered.equations {
+                flat.add_equation(equation);
+            }
+            for mut family in lowered.structured_equations {
+                family.first_equation_index += base;
+                flat.add_structured_equation(family);
+            }
+            flat.assert_equations.extend(lowered.assert_equations);
+            flat.when_chains.extend(lowered.when_chains);
+            flat.definite_roots.extend(lowered.definite_roots);
+            flat.branches.extend(lowered.branches);
+            flat.potential_roots.extend(lowered.potential_roots);
+            flat.parameter_branch_selections
+                .extend(lowered.parameter_branch_selections);
+        }
+        for eq in &self.class_data.initial_equations {
+            let lowered = self.lower_equation(ctx, eq, equations::EquationSection::Initial)?;
+            let base = flat.initial_equations.len();
+            for equation in lowered.equations {
+                flat.add_initial_equation(equation);
+            }
+            for mut family in lowered.structured_equations {
+                family.first_equation_index += base;
+                flat.add_initial_structured_equation(family);
+            }
+            flat.initial_assert_equations
+                .extend(lowered.assert_equations);
+            flat.parameter_branch_selections
+                .extend(lowered.parameter_branch_selections);
+            flat.when_chains.extend(lowered.when_chains);
+        }
+        Ok(())
+    }
+
+    fn lower_equation(
+        &self,
+        ctx: &mut Context,
+        source: &rumoca_ir_ast::InstanceEquation,
+        section: equations::EquationSection<'_>,
+    ) -> Result<equations::FlattenedEquations, FlattenError> {
+        set_class_instance_imports_for_scope(
+            ctx,
+            self.class_data,
+            self.tree,
+            self.class_index,
+            ImportScope {
+                source_scope: source.source_scope.as_ref(),
+                source_scope_id: source.source_scope_id,
+                span: source.span,
+            },
+            &self.override_package_names,
+            &self.override_aliases,
+        )?;
+        let eq = self.rewrite.mark_instance_equation(source);
+        let initial = matches!(section, equations::EquationSection::Initial);
+        let initial_when_error = || {
+            FlattenError::unsupported_equation(
+                "when-equations are not allowed in initial equations (MLS §8.6)",
+                eq.span,
+            )
+        };
+        // EQN-006 applies both to direct when-equations and to those exposed
+        // by nested loops and conditionals. Terminate routing happens later.
+        if initial && matches!(&eq.equation, rumoca_ir_ast::Equation::When(_)) {
+            return Err(initial_when_error());
+        }
+        let mut lowered = equations::flatten_equation_with_def_map(
+            ctx,
+            &eq,
+            &self.class_data.qualified_name,
+            Some(&self.tree.def_map),
+            section,
+        )?;
+        if initial && !lowered.when_chains.is_empty() {
+            return Err(initial_when_error());
+        }
+        lowered.route_branch_terminates(initial);
+        let instance = self.class_data.instance_id;
+        attach_equation_reference_scopes(&mut lowered, instance)?;
+        rewrite_function_overrides_in_flattened(&mut lowered, &self.rewrite)?;
+        record_component_occurrences(&mut lowered.equations, &eq, instance, self.tree);
+        Ok(lowered)
+    }
+
+    fn lower_algorithms(
+        &self,
+        ctx: &mut Context,
+        sections: &[Vec<InstanceStatement>],
+    ) -> Result<Vec<Algorithm>, FlattenError> {
+        let Self {
+            class_data,
+            tree,
+            class_index,
+            ..
+        } = *self;
+        let prefix = &class_data.qualified_name;
+        let mut lowered = Vec::with_capacity(sections.len());
+        for inst_algs in sections {
+            set_class_instance_imports_for_statement_block(
+                ctx,
+                class_data,
+                tree,
+                class_index,
+                inst_algs,
+                &self.override_package_names,
+                &self.override_aliases,
+            )?;
+            let inst_algs = self.rewrite.mark_instance_statements(inst_algs);
+            let instance_name = ctx.instance_name_for_prefix(prefix);
+            let mut flat_alg = flatten_algorithm_section(
+                &inst_algs,
+                prefix,
+                &ctx.current_imports,
+                &tree.source_map,
+                instance_name.as_deref(),
+                ctx.predefined_string_declaration,
+                class_index.predefined().intrinsics(),
+            )?;
+            algorithms::qualify_write_targets_with_owner_path(
+                &mut flat_alg,
+                &self.owner_instance_path,
+            )?;
+            attach_statement_reference_scopes(&mut flat_alg.statements, class_data.instance_id)?;
+            rewrite_function_overrides_in_algorithm(&mut flat_alg, &self.rewrite)?;
+            lowered.push(flat_alg);
+        }
+        Ok(lowered)
+    }
 }
 
 fn attach_equation_reference_scopes(

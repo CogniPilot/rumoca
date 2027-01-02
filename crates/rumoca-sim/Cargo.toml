@@ -58,7 +58,7 @@ wasm-encoder = { version = "0.241", optional = true }
 wit-component = { version = "0.241", optional = true }
 quick-xml = { workspace = true, optional = true }
 rumoca-eval-solve = { workspace = true, features = ["wire-replay"] }
-rumoca-solver = { workspace = true }
+rumoca-solver = { workspace = true, features = ["trajectory-sensitivity"] }
 serde = { workspace = true }
 toml = { workspace = true }
 serde_json = { workspace = true, features = ["unbounded_depth"] }

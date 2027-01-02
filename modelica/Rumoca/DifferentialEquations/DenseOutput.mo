@@ -128,4 +128,11 @@ keeps the earlier node away from the origin and limits the interval spanned by t
     value := endpoint(start,h*theta,slope+(1-theta)*(offset+
       theta*(curvature+(1-theta)*(fourth+theta*fifth))));
   end evaluate;
+  annotation(Documentation(info="<html>
+<p>Interpolate observations inside a smooth accepted step using its original duration and
+stage data.
+<a href=\"modelica://Rumoca.DifferentialEquations.DenseOutput.shampine\">shampine</a>
+constructs the Dormand–Prince quartic. Start a new interval after a discontinuity so
+interpolation does not mix states across the jump.</p>
+</html>"));
 end DenseOutput;

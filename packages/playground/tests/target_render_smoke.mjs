@@ -18,6 +18,21 @@ function assertFiles(rendered, label) {
   return rendered.files;
 }
 
+function assertDecayJax([source, receipt]) {
+  // SympyDecay has no linear solve. Its ordinary RHS must retain the array ABI.
+  assert.deepEqual(JSON.parse(receipt.content), {
+    schema_version: 1,
+    target: "jax-ode",
+    rhs_abi: "array-v1",
+    checked_entry: "rhs_checked",
+    requires_error_consumption: false,
+  }, "SympyDecay JAX ABI receipt");
+  assert.match(source.content, /^RHS_ABI\s*=\s*["']array-v1["']\s*$/m);
+  assert.match(source.content, /^rhs_checked\s*=\s*checkify\.checkify\(rhs_unchecked_math\)/m);
+  assert.match(source.content, /^STATE_NAMES\s*=\s*\[\s*["']x["']\s*,?\s*\]/m);
+  assert.match(source.content, /^PARAM_NAMES\s*=\s*\[\s*["']k["']\s*,?\s*\]/m);
+}
+
 function assertRefusal(render, expected, label) {
   let failure;
   try {
@@ -40,7 +55,7 @@ async function assertFlatModelicaRoundtrip(wasm, flatDescriptor, flatFiles, comp
   assert.deepEqual(roundtrip.balance, compiled.balance, "Flat export must recompile with the original balance");
   assert(Number.isInteger(compiled.dae.schema_version) && compiled.dae.schema_version > 0, "actual DAE schema metadata is required");
   assert.equal(roundtrip.dae.schema_version, compiled.dae.schema_version, "roundtrip must use the current checked DAE wire");
-  const simulation = JSON.parse(wasm.simulate_model(flatSource, "SympyDecay", 0.2, 0.05, "rk45", "{}"));
+  const simulation = JSON.parse(wasm.simulate_model(flatSource, "SympyDecay", 0.2, 0.05, "rk-like", "{}"));
   const payload = simulation.payload ?? simulation;
   const times = payload.allData[0];
   const xIndex = payload.names.indexOf("x");
@@ -59,6 +74,29 @@ async function assertFlatModelicaRoundtrip(wasm, flatDescriptor, flatFiles, comp
     const bound = 20 * (1e-6 + 1e-6 * Math.abs(expected));
     assert(Number.isFinite(values[sample]) && Math.abs(values[sample] - expected) <= bound,
       `Flat roundtrip x(${times[sample]})=${values[sample]}, expected=${expected}, bound=${bound}`);
+  }
+}
+
+function assertFixedRustCalls(wasm) {
+  const source = `model Relay
+    Real x(start=1, fixed=true);
+    discrete Real u(start=-1, fixed=true);
+  equation
+    der(x) = u;
+    when x <= 0 then u = 1; elsewhen x > 0 then u = -1; end when;
+  end Relay;`;
+  const target = "rust-fixed-ode";
+  const direct = wasm.render_target_for_source(source, "Relay", target, "", "{}");
+  const owned = wasm.compile_with_options(source, "Relay", JSON.stringify({ representations: ["dae", "solve"] }));
+  try {
+    const retained = JSON.parse(owned.render_target(target, "", "{}"));
+    for (const result of [direct, retained]) {
+      const files = assertFiles(result, "fixed Rust typed event calls");
+      assert.deepEqual(files.map((file) => file.path), ["Relay_fixed_ode.rs"]);
+      assert.match(files[0].content, /pub fn derivative_rhs_into\(/);
+    }
+  } finally {
+    owned.free();
   }
 }
 
@@ -93,13 +131,13 @@ async function run() {
   assert(!ids.includes("fmi2") && !ids.includes("fmi3"), "packaging targets need the CLI");
 
   const decay = await readFile(new URL("../../../examples/models/SympyDecay.mo", import.meta.url), "utf8");
-  let flatFiles;
+  let flatFiles, daeFiles;
   const expectedPaths = new Map([
     ["base-modelica", ["SympyDecay_base.mo"]],
     ["flat-modelica", ["SympyDecay_flat.mo"]],
     ["dae-modelica", ["SympyDecay_dae.mo"]],
     ["c-ode", ["SympyDecay_ode.h", "SympyDecay_ode.c"]],
-    ["jax-ode", ["SympyDecay_jax_ode.py"]],
+    ["jax-ode", ["SympyDecay_jax_ode.py", "SympyDecay_jax_abi.json"]],
     ["casadi-ode", ["SympyDecay_casadi_ode.py"]],
   ]);
   for (const [target, paths] of expectedPaths) {
@@ -113,25 +151,54 @@ async function run() {
     ), "utf8");
     assert.equal(targets.find((entry) => entry.id === target).manifest, manifest,
       `${target}: exported metadata must match the tracked manifest`);
+    if (target === "dae-modelica") daeFiles = files;
+    if (target === "jax-ode") assertDecayJax(files);
     if (target === "flat-modelica") flatFiles = files;
   }
+  assertFixedRustCalls(wasm);
   const compiled = JSON.parse(wasm.compile(decay, "SympyDecay"));
   assert.equal(compiled.balance.is_balanced, true, "the actual workshop model must compile");
   await assertFlatModelicaRoundtrip(wasm, targets.find((target) => target.id === "flat-modelica"), flatFiles, compiled);
   const daeJson = compiledDaeJson(compiled);
   assert.equal(typeof daeJson, "string", "checked DAE replay needs the compiler's exact wire text");
-  assertFiles(wasm.render_target(daeJson, "SympyDecay", "dae-modelica", "", "{}"), "checked DAE API");
+  const owned = wasm.compile_with_options(decay, "SympyDecay", "{}");
+  try {
+    const retained = JSON.parse(owned.render_target("dae-modelica", "", "{}"));
+    assert.deepEqual(assertFiles(retained, "retained DAE target"), daeFiles);
+  } finally {
+    owned.free();
+  }
+  // Only experimental DAE targets accept the checked wire without its source.
+  const wireManifest = `version = 1
+name = "wire-dae"
+ir = "dae"
+reads = ["dae"]
+readiness_level = 0
+[capabilities]
+continuous_states = true
+residual_equations = true
+[[files]]
+path = "{{ model_name }}.txt"
+template = "wire.jinja"
+`;
+  const wireTemplates = JSON.stringify({ "wire.jinja": "{{ model_name }}:{% for v in dae.variables %}{{ v.name }},{% endfor %}" });
+  const replay = (json) => wasm.render_target(json, "SympyDecay", "wire-dae", wireManifest, wireTemplates);
+  assert.deepEqual(assertFiles(replay(daeJson), "checked DAE API"), [
+    { path: "SympyDecay.txt", content: "SympyDecay:x,k," },
+  ]);
+  assertRefusal(() => replay("{}"), /Invalid DAE JSON/, "invalid checked DAE");
+  for (const target of ["dae-modelica", "flat-modelica"]) {
+    assertRefusal(
+      () => wasm.render_target(daeJson, "SympyDecay", target, "", "{}"),
+      /^SOURCE_EVIDENCE_REQUIRED:/,
+      `${target} requires source-linked evidence`,
+    );
+  }
   assertRefusal(
     () => wasm.render_target(daeJson, "SympyDecay", "base-modelica", "", "{}"),
     /renders from model source/,
     "a checked DAE alone cannot supply a Flat source view",
   );
-  assertRefusal(
-    () => wasm.render_target(daeJson, "SympyDecay", "flat-modelica", "", "{}"),
-    /renders from model source/,
-    "a checked DAE alone cannot supply the Flat Modelica view",
-  );
-  assertRefusal(() => wasm.render_target("{}", "SympyDecay", "dae-modelica", "", "{}"), /Invalid DAE JSON/, "invalid checked DAE");
   assertRefusal(() => wasm.render_target_for_source(decay, "SympyDecay", "fmi3", "", "{}"), /browser.*cannot|not available in the browser/, "packaging requires the CLI");
 
   const workspace = JSON.stringify({

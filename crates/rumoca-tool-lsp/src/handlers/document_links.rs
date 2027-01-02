@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::helpers::{file_path_from_url, url_from_file_path};
 use lsp_types::{DocumentLink, Position, Range, Url};
 
 /// Handle document links request.
@@ -165,41 +166,6 @@ fn resolve_file_target(value: &str, document_uri: &Url) -> Option<Url> {
     };
 
     url_from_file_path(absolute)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn file_path_from_url(uri: &Url) -> Option<PathBuf> {
-    uri.to_file_path().ok()
-}
-
-#[cfg(target_arch = "wasm32")]
-fn file_path_from_url(uri: &Url) -> Option<PathBuf> {
-    if uri.scheme() != "file" {
-        return None;
-    }
-    let path = uri.path();
-    if path.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(path))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
-    Url::from_file_path(path).ok()
-}
-
-#[cfg(target_arch = "wasm32")]
-fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
-    let raw = path.as_ref().to_string_lossy();
-    if raw.is_empty() {
-        return None;
-    }
-    let mut normalized = raw.replace('\\', "/");
-    if !normalized.starts_with('/') {
-        normalized.insert(0, '/');
-    }
-    Url::parse(&format!("file://{}", normalized)).ok()
 }
 
 /// Convert a byte column within a line into an LSP UTF-16 column.

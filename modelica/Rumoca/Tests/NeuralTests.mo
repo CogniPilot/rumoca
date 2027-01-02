@@ -52,4 +52,13 @@ equation
       and abs(gated[1,1,3]-4)<1e-12,"MobileNetV3 hard-swish and channel gate");
   assert(abs(sum(probability)-1)<1e-12 and probability[3]>probability[2] and probability[2]>probability[1],
     "stable softmax ordering and normalization");
+  annotation(Documentation(info="<html>
+<p>Compare each operation with a small, explicit array. At the central pixel the two channels
+are 5 and 50, so each unit-weight projection gives 55. The stride checks distinguish bottom
+and right padding from top and left padding. The final assertions check normalization and rank
+order for scores 1, 2 and 3.</p>
+<p>When loading a subset of Rumoca, include
+<a href=\"modelica://Rumoca.Vision.normalizeImage\">normalizeImage</a>. The pooling check
+calls it before taking the maximum of each window.</p>
+</html>"));
 end NeuralTests;

@@ -322,5 +322,17 @@ package CapsuleManifold "Zero-margin contacts for spheres, capsules and a horizo
         end if;
       end for;
     end for;
+    annotation(Documentation(info="<html>
+<p>Allocate space for expanded contact points, since a pair can contribute more than one
+endpoint. Read the first <code>count</code> rows of the result. Use
+<code>bodyPair</code> to apply loads and <code>pairId</code> to look up the source
+geometry pair.</p>
+</html>"));
   end collect;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://Rumoca.MultiBodyLie.CapsuleManifold.collect\">collect</a> takes
+pairs of geometry indices. Reserve zero on the first side for the fixed floor. A body
+may carry several geometries, so keep the pair identifier and endpoint slot when
+associating contacts between steps.</p>
+</html>"));
 end CapsuleManifold;

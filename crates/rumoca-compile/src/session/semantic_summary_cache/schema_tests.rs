@@ -11,9 +11,13 @@ fn source_root_primary_rejects_pre_complete_resolution_schema() {
     let mut payload = read_summary_payload(File::open(&path).expect("open summary"))
         .expect("read current summary");
     assert!(summary_from_payload(payload.clone(), "root", "key", &docs).is_some());
-    payload.manifest.schema_version = 10;
-    assert!(
-        summary_from_payload(payload, "root", "key", &docs).is_none(),
-        "old summaries may certify incomplete dependency graphs"
-    );
+    // 10 predates complete resolution, 13 lacks source placement and
+    // 14 cannot certify the enclosing clauses and equation dependencies.
+    for old in [10, 13, 14] {
+        payload.manifest.schema_version = old;
+        assert!(
+            summary_from_payload(payload.clone(), "root", "key", &docs).is_none(),
+            "schema {old} may certify incomplete dependency graphs"
+        );
+    }
 }

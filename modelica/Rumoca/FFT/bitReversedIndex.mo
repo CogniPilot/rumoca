@@ -16,4 +16,9 @@ algorithm
     remaining := div(remaining, 2);
   end while;
   reversed := 1 + reversed;
+  annotation(Documentation(info="<html>
+<p>Pass a one-based index from 1 through the power-of-two length. The permutation
+reverses the bits of the corresponding zero-based index and adds one again. For length
+4 the indices map to {1,3,2,4}.</p>
+</html>"));
 end bitReversedIndex;

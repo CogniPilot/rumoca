@@ -1,3 +1,4 @@
+mod checked_linear_solve;
 #[cfg(feature = "fmu-packaging")]
 mod cuda_device_projection;
 mod cuda_ode_delays;
@@ -21,7 +22,9 @@ mod rust_fixed_ode_event_semantics;
 mod rust_fixed_ode_events;
 mod rust_fixed_ode_model_macro;
 mod rust_fixed_ode_typed_records;
+mod rust_ode_linear_solve;
 mod selected_regions;
+mod symbolic_metadata_names;
 
 use rumoca::Compiler;
 use rumoca_compile::codegen::targets::RenderedTargetFile;
@@ -357,7 +360,7 @@ fn chained_tunable_algebraic() -> rumoca::CompilationResult {
 
 /// Writes the fixed Rust ODE module beside `main.rs` and runs `main_body`
 /// against it as `mod generated`.
-fn run_fixed_rust_ode_harness(
+pub(super) fn run_fixed_rust_ode_harness(
     result: &rumoca::CompilationResult,
     model: &str,
     main_body: &str,
@@ -1432,4 +1435,59 @@ fn source_unit(files: &[RenderedTargetFile], path: &str) -> String {
         .unwrap_or_else(|| panic!("FMI emits {path}"))
         .content
         .clone()
+}
+
+#[test]
+fn c_ode_preserves_quoted_binding_bytes_and_linear_solve_failures() {
+    for (name, model, host) in [
+        (
+            "Quoted",
+            r#"model Quoted
+            Real 'a\'b'(start=0,fixed=true);
+            input Real 'in\\put';
+            parameter Real 'p"q'=2;
+          equation
+            der('a\'b')='in\\put'+'p"q';
+          end Quoted;"#,
+            r#"int main(void) {
+            double y[1]={0}, p[2]={0}, dx[1]={0};
+            int u=Quoted_p_slot("'in\\\\put'"), k=Quoted_p_slot("'p\"q'");
+            if (Quoted_y_slot("'a\\'b'")!=0 || u<0 || k<0 || u==k) return 1;
+            p[u]=3; p[k]=2;
+            return Quoted_derivative_rhs(0,y,p,dx)!=0 || dx[0]!=5;
+          }"#,
+        ),
+        (
+            "StatusSolve",
+            r#"model StatusSolve
+            parameter Real a=0;
+            Real x(start=0,fixed=true);
+            Real y(start=0,fixed=true);
+          equation
+            der(x)+a*der(y)=1;
+            a*der(x)+der(y)=2;
+          end StatusSolve;"#,
+            r#"int main(void) {
+            double y[2]={0}, p[1]={0}, dx[2]={0};
+            if (StatusSolve_derivative_rhs(0,y,p,dx)!=0 || dx[0]!=1 || dx[1]!=2) return 1;
+            const double bad[] = {1, -1, NAN, INFINITY, -INFINITY};
+            for (size_t i=0; i<sizeof(bad)/sizeof(*bad); ++i) {
+                p[0]=bad[i]; dx[0]=11; dx[1]=22;
+                if (StatusSolve_derivative_rhs(0,y,p,dx)==0 || dx[0]!=11 || dx[1]!=22) return 2;
+            }
+            p[0]=0;
+            return StatusSolve_derivative_rhs(0,y,p,dx)!=0 || dx[0]!=1 || dx[1]!=2;
+          }"#,
+        ),
+    ] {
+        let compiled = rumoca::Compiler::new()
+            .model(name)
+            .compile_str(model, &format!("{name}.mo"))
+            .unwrap();
+        let files = rumoca::render_target_files(&compiled, name, "c-ode", None).unwrap();
+        let header = source_unit(&files, &format!("{name}_ode.h"));
+        let code = source_unit(&files, &format!("{name}_ode.c"))
+            .replace(&format!("#include \"{name}_ode.h\""), "");
+        compile_and_run_c(&format!("{header}\n{code}\n{host}"), name);
+    }
 }

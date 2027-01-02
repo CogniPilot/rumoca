@@ -268,4 +268,9 @@ package ShoreSample "Shoreline reconstruction, breaker geometry and view-depende
     blue=drop.blue;
     opacity=drop.opacity;
   end ShoreDisc;
+  annotation(Documentation(info="<html>
+<p><code>ShoreIndex</code> clamps the north coordinate to the survey extent before
+interpolation. The gradient samples lie 0.17 m on either side of the evaluation point, giving
+a full separation of 0.34 m.</p>
+</html>"));
 end ShoreSample;

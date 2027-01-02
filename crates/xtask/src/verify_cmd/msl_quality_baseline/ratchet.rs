@@ -4,15 +4,15 @@
 //! cohort-relative metrics are compared by [`super::cohort`].
 
 mod per_model;
-
-use per_model::AccuracyInput;
 #[cfg(test)]
 mod tests;
+
 use super::cohort::{
     CohortEvidence, CohortSnapshot, cohort_comparison, to_exponential_6, validate_runtime_ratios,
 };
 use super::{RuntimeRatioStats, TraceAccuracyStats};
 use anyhow::{Context, Result, bail, ensure};
+use per_model::AccuracyInput;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;

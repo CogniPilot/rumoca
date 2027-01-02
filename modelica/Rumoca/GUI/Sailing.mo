@@ -293,4 +293,9 @@ package Sailing "Bow-up instruments and sea observations for the Ocean race"
     hasCurrent=noEvent(if currentSpeed>=0 then 1 else 0);
     showBearing=noEvent(if currentBearing>=0 then 1 else 0);
   end DialRows;
+  annotation(Documentation(info="<html>
+<p>The instrument panel keeps the bow at the top. Read port and starboard directions relative
+to that orientation. The panel labels boat speed in knots and the current in m/s. Use
+<a href=\"modelica://Rumoca.GUI.Chart\">Chart</a> for a north-up view.</p>
+</html>"));
 end Sailing;

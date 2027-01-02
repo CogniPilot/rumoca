@@ -2,23 +2,19 @@
 //! template strings (split from `codegen/mod.rs` to stay under the
 //! SPEC_0021 file-size limit).
 
-use std::sync::LazyLock;
+mod fixed_calls;
 
-use minijinja::{Environment, Value};
+use minijinja::Value;
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
 use super::render_solve;
 use super::scalar_program_plan::RegisterNumbering;
 use super::{
-    CodegenError, LazyDerivativeNodesValue, LazyScalarRowsValue, create_environment,
-    dae_template_json_for_solve_context, solve_template_blocks_value,
+    CodegenError, LazyDerivativeNodesValue, LazyScalarRowsValue, TEMPLATE_ENVIRONMENT,
+    dae_template_value, solve_template_blocks_value,
 };
 use crate::views::solve_variables::solve_variables;
-
-// Shared partials and filters belong to the compiler build. Each export still
-// supplies its own checked context and compiles only its requested root text.
-static SOLVE_ENVIRONMENT: LazyLock<Environment<'static>> = LazyLock::new(create_environment);
 
 fn typed_call_context(
     model: &std::sync::Arc<solve::SolveModel>,
@@ -85,7 +81,7 @@ impl SolveTemplateRenderer {
         let renderer = solve_render_context_value_with_handles(
             handle,
             None,
-            dae_model.map(checked_dae_template_value).transpose()?,
+            dae_model.map(dae_template_value).transpose()?,
             local_budget,
         )?;
         Ok(Self {
@@ -221,7 +217,7 @@ impl SolveTemplateRenderer {
         artifacts: &solve::SolveArtifacts,
         dae_model: &dae::Dae,
     ) -> Result<Self, CodegenError> {
-        let dae_entry = checked_dae_template_value(dae_model)?;
+        let dae_entry = dae_template_value(dae_model)?;
         solve_render_context_value_with_dae(problem, artifacts, None, Some(dae_entry))
     }
 
@@ -236,7 +232,7 @@ impl SolveTemplateRenderer {
         pure_calls: solve::SolvePureCallTable,
         dae_model: &dae::Dae,
     ) -> Result<Self, CodegenError> {
-        let dae_entry = checked_dae_template_value(dae_model)?;
+        let dae_entry = dae_template_value(dae_model)?;
         let handle = super::solve_lazy::SolveRenderHandle::standalone_with_calls(
             std::sync::Arc::new(problem),
             std::sync::Arc::new(artifacts),
@@ -304,16 +300,18 @@ impl SolveTemplateRenderer {
         let requests_serialized_state =
             component.requests_serialized_state() && !refresh.admission.switching;
         let tangents = super::fmi_tangents::value(&component)?;
-        let emit_directional = refresh.emits_directional || tangents.available;
+        let fmi_dae = super::fmi_dae::value(&component)?;
+        let emit_directional =
+            refresh.emits_directional || tangents.available || fmi_dae.directional;
         let (pure_calls, specialized_frames) =
             super::pure_call_families::PureCallFamilies::for_fmi_model(
                 &component,
                 &fixed_booleans,
                 emit_directional,
+                &fmi_dae.blocks,
             )?;
         let me_refresh = refresh.value;
         let fmi_tangents = tangents.value;
-        let fmi_dae = super::fmi_dae::value(&component)?;
         let assertion_observations =
             super::fmi_c_assertions::observations(component.problem(), component.pure_calls())?;
         let assertion_messages = super::fmi_c_assertions::messages(component.problem())?;
@@ -366,7 +364,7 @@ impl SolveTemplateRenderer {
             fmi_portable_state => portable_state,
             me_refresh => me_refresh,
             fmi_tangents => fmi_tangents,
-            dae_mode => fmi_dae,
+            dae_mode => fmi_dae.value,
             ..renderer.context
         };
         Ok(renderer)
@@ -438,7 +436,7 @@ impl SolveTemplateRenderer {
     }
 
     pub fn render(&self, template: &str) -> Result<String, CodegenError> {
-        Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, &self.context)?)
+        Ok(TEMPLATE_ENVIRONMENT.render_named_str("inline", template, &self.context)?)
     }
 
     /// Render independent checked Solve products as one translation unit.
@@ -458,7 +456,7 @@ impl SolveTemplateRenderer {
             })
             .collect::<Vec<_>>();
         let context = minijinja::context! { solve_units => units };
-        Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, context)?)
+        Ok(TEMPLATE_ENVIRONMENT.render_named_str("inline", template, context)?)
     }
 
     /// Admit the issued view for the built-in C ODE target before any file is
@@ -513,7 +511,7 @@ impl SolveTemplateRenderer {
             artifact => Value::from_serialize(artifact),
             ..self.context.clone()
         };
-        Ok(SOLVE_ENVIRONMENT.render_named_str("inline", template, context)?)
+        Ok(TEMPLATE_ENVIRONMENT.render_named_str("inline", template, context)?)
     }
 }
 
@@ -568,12 +566,6 @@ fn require_dense_value_references(fmi: &Value) -> Result<(), CodegenError> {
         return Err(refuse());
     }
     Ok(())
-}
-
-fn checked_dae_template_value(dae: &dae::Dae) -> Result<Value, CodegenError> {
-    Ok(Value::from_serialize(dae_template_json_for_solve_context(
-        dae,
-    )?))
 }
 
 pub(super) fn solve_render_context_value(

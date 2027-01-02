@@ -56,6 +56,7 @@ pub mod native_body;
 pub mod real_math;
 mod rendered_path;
 pub mod resource_roots;
+pub mod scenario_config;
 pub mod simulation_terminal;
 mod source_map;
 mod start_confidence;

@@ -17,7 +17,22 @@ impl ReachableCallOwners {
         artifacts: &solve::SolveArtifacts,
         directional: bool,
     ) -> Option<Self> {
+        Self::including_programs(table, problem, artifacts, directional, std::iter::empty())
+    }
+
+    /// Include target-owned scalar programs in the same transitive walk as
+    /// the host. A direct owner can itself call other functions.
+    pub fn including_programs<'a>(
+        table: &solve::SolvePureCallTable,
+        problem: &solve::SolveProblem,
+        artifacts: &solve::SolveArtifacts,
+        directional: bool,
+        extra: impl IntoIterator<Item = &'a solve::ScalarProgramBlock>,
+    ) -> Option<Self> {
         let mut walk = Calls::default();
+        for block in extra {
+            let Ok(()) = walk.visit_scalar_program_block(block);
+        }
         let Ok(()) = walk.visit_solve_problem(problem);
         let Ok(()) = walk.visit_solve_artifacts(artifacts);
         let mut reached = BTreeSet::new();

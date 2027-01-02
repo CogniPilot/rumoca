@@ -34,5 +34,11 @@ A zero means at least one beam lacks a valid return. Individual fan
 echoes also use zero for a missing return.</p>
 </html>"));
   end Sounding;
-  annotation(__rumoca(ECS="systems"));
+  annotation(__rumoca(ECS="systems"),
+    Documentation(info="<html>
+<p>These systems connect pack entities to a world.
+<a href=\"modelica://RumPakStd.Systems.GroundPlacement\">GroundPlacement</a> uses terrain
+contact for a passive body. <a href=\"modelica://RumPakStd.Systems.Sounding\">Sounding</a>
+pairs a hull-mounted sensor with a separate range calculation.</p>
+</html>"));
 end Systems;

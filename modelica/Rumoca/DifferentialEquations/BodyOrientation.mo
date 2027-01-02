@@ -65,4 +65,11 @@ package BodyOrientation "Checked updates of a scalar-first body-to-world quatern
       end if;
     end if;
   end bodyVectorToWorld;
+  annotation(Documentation(info="<html>
+<p>Pass a unit body-to-world quaternion with scalar first.
+<a href=\"modelica://Rumoca.DifferentialEquations.BodyOrientation.advance\">advance</a>
+takes the updated angular velocity in body axes in rad/s and a positive duration in
+seconds. Check <code>accepted</code>. On rejection the returned quaternion is the
+original one.</p>
+</html>"));
 end BodyOrientation;

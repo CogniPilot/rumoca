@@ -1,3 +1,5 @@
+mod native;
+
 use anyhow::{Context, Result, ensure};
 use clap::Args as ClapArgs;
 use serde_json::json;
@@ -7,8 +9,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-
-mod native;
 
 const FIXTURE: &str = "examples/benchmarks/ephemeris";
 const KERNEL: &str = "modelica/packs/RumPakStd/Resources/Astronomy/de440s.bsp";

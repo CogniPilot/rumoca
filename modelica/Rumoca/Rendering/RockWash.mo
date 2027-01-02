@@ -184,4 +184,8 @@ package RockWash "Foam transport and impact spray where the waterline cuts an el
     level=surface;
     clearance=.032;
   end Drop;
+  annotation(Documentation(info="<html>
+<p><code>Layout</code> supplies 32 samples around a rock and capacity for 768 spray entries.
+When seeking through a recording, discard stale jets before showing the new waterline.</p>
+</html>"));
 end RockWash;

@@ -374,4 +374,11 @@ package Scenery "Tile authoring in the surface renderer frame, east/up/south met
     bz=z+dx*(center+half);
     raise=noEvent(if band<.5 then .023 elseif band<1.5 then .035 else .046);
   end RoadStrip;
+  annotation(Documentation(info="<html>
+<p>Tile coordinates are east, up and south in metres. To compare a vertex with
+<a href=\"modelica://RumPakStd.Worlds.CoastalDrive.Layout.elevation\">elevation</a>,
+pass its first coordinate and the negative of its third, then compare the result with
+the second coordinate. Both detail levels use eight subdivisions along a shared
+boundary.</p>
+</html>"));
 end Scenery;

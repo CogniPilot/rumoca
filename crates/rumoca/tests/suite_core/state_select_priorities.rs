@@ -803,3 +803,15 @@ end RelativeReset;
         );
     }
 }
+
+#[test]
+fn retained_manifold_cannot_integrate_forbidden_source_state() {
+    let model = dae(&pair("never", "always"), "Pair");
+    match rumoca_phase_solve::integrated_state_names(&model) {
+        Ok(names) => {
+            assert!(names.contains(&"y".into()));
+            assert!(!names.contains(&"x".into()), "{names:?}");
+        }
+        Err(error) => assert!(error.to_string().contains("StateSelect"), "{error}"),
+    }
+}

@@ -9,4 +9,9 @@ function predict "Propagate the estimate one step: x := F*x, P := F*P*F' + Q"
 algorithm
   xPredicted := F * x;
   PPredicted := LinearAlgebra.symmetrize(LinearAlgebra.transformCovariance(F, P) + Q);
+  annotation(Documentation(info="<html>
+<p>Use square matrices of state dimension and a process covariance for one step. For a scalar
+state with transition 0.5, variance 4 and process variance 1, the predicted variance is 2. The
+transition can contract uncertainty even as process noise adds to it.</p>
+</html>"));
 end predict;

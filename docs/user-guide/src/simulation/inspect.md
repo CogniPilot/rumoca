@@ -1,8 +1,9 @@
 # Inspecting and Debugging Models
 
-When a model misbehaves — fails to compile, fails to initialize, or produces
-wrong dynamics — Rumoca gives you structured views into every stage of the
-pipeline. All of these work with both `rumoca compile` and `rumoca sim`.
+Start with the [quick start](../getting-started/quickstart.md) file
+`Ball.mo`. Replace `Model.mo` in the inspection examples with that filename.
+Use `rumoca compile --emit` to inspect equations and `rumoca sim --inspect`
+to check numerical values without integrating a trajectory.
 
 ## Dump an Intermediate Representation
 
@@ -25,26 +26,28 @@ pass exactly as the parser read it: `--model` and `--source-root` are
 accepted but ignored, so the dump covers the whole file and stays available
 while a library the file references is missing or does not resolve. Every later stage needs the
 model's whole class closure, so `flat-mo` and beyond still report unresolved
-names. For the Modelica Standard Library that means naming the directory
-that holds `Modelica/`, `ModelicaServices/`, and `Complex.mo` as one
-`--source-root`, since `Modelica` references both of the other top-level
-packages.
+names. For the Modelica Standard Library use the [source root](../language/libraries.md)
+containing the versioned package directory and `Complex.mo`. Include the
+other packages your model references, such as `ModelicaServices`.
 
 `--emit` belongs to `rumoca compile`; a scenario file has no equivalent key
 and `rumoca sim --config` does not dump stages. To inspect the model a
-scenario runs, pass its `[model]` entries and `source_roots` to `compile`:
+scenario runs, translate its `[model]` entries and `source_roots` to CLI
+arguments. In this template replace both paths with paths relative to
+the working directory. For a self-contained file, omit `--source-root`.
 
 ```bash
 rumoca compile models/Ball.mo --model Ball --source-root ../modelica_libraries --emit ast-json
 ```
 
-Reading `flat-mo` answers "what did my modifications and connects actually
-produce?". Reading `dae-mo` answers "what equation system is the solver
-given?" — the live examples in this book expose the same view through their
-**Show DAE** button.
+To see how component connections expand, read `flat-mo`. For Ball,
+`rumoca compile Ball.mo --emit dae-json` shows the system including
+events. The `dae-mo` exporter currently reports `unsupported-feature:events`
+on this model. Try it on [Coffee](../getting-started/first-model.md)
+for a smooth example.
 
-The JSON dumps are for debugging and for replay with the same compiler build,
-not a stable interface. `dae-json` carries a `schema_version` that changes as
+Use the JSON dumps for debugging and replay with the same compiler build.
+Their schemas can change. `dae-json` carries a `schema_version` that changes as
 the IR evolves, and its reader accepts only the current version; `flat-json`
 has no version. For a model's inputs and outputs, read the `modelDescription.xml`
 of an `fmi2` or `fmi3` export instead.
@@ -71,11 +74,10 @@ declaration's prefix with a per-variable annotation and keep its causality
 rumoca compile Model.mo --inspect structure
 ```
 
-Prints the structural preparation of the system: the matching between
-equations and unknowns, the block lower-triangular (BLT) ordering,
-simultaneous (coupled) blocks, and tearing decisions. This is the first
-place to look when compilation fails with *structurally singular system* —
-it names the unmatched equations and unknowns.
+For Ball, expect two equations, two unknowns and two scalar blocks.
+Each block computes one derivative. In larger models, look for coupled
+blocks in the block lower-triangular (BLT) order. A structural match
+alone cannot establish numerical solvability.
 
 ## Numerical Evaluation at a Point
 
@@ -84,10 +86,10 @@ rumoca sim Model.mo --inspect eval
 rumoca sim Model.mo --inspect eval --at "x=1.5,v=0@2.0"
 ```
 
-Evaluates all solver values and state derivatives at a point and names any
-non-finite results — the fastest way to find the division-by-zero or domain
-error behind a NaN. With no `--at`, it evaluates at the initial state (which
-also discovers the state names for you).
+The first command uses the initial state. The second asks what the
+equations predict **if** the ball is stationary at 1.5 m at 2 s.
+Expect `der(x) = 0` and `der(v) = -9.81`. These values describe a
+hypothetical state. Run the simulation to find the actual state at 2 s.
 
 The `--at` syntax is `<name=value,...@t>`: states by name, unset states keep
 their initial values, time after `@` (default 0).
@@ -98,15 +100,18 @@ their initial values, time after `@` (default 0).
 rumoca sim Model.mo --inspect jacobian --at "x=1.0@0"
 ```
 
-Prints the dense state Jacobian at a point and flags singular columns and
-zero pivots — useful for diagnosing initialization failures and stiff or
-degenerate dynamics.
+The state Jacobian gives the local change in state derivatives.
+For Ball, its only nonzero entry is `d(der(x))/d(v) = 1`. The parameter
+Jacobian gives `d(der(v))/d(g) = -1`. The zero column for height makes
+sense because height does not affect either derivative during flight.
+A zero pivot in this matrix alone does not diagnose a failed initialization.
 
 ## NaN Tracing
 
-When a simulation fails with a non-finite value, `rumoca sim` automatically
-re-runs with NaN tracing to locate the offending variables, so the
-diagnostic names the variable instead of just reporting a solver failure.
+If a run stops with a non-finite value, keep the original diagnostic.
+Use `--inspect eval --at` with a nearby state to check derivatives and
+solver values for non-finite entries. A finite result at that point does
+not rule out an invalid expression elsewhere on the trajectory.
 
 ## Performance
 
@@ -116,6 +121,9 @@ rumoca cache status                  # compilation cache usage
 ```
 
 ## Verbose Compilation
+
+For this export, use a smooth model. Replace `Model.mo` with
+`examples/models/SympyDecay.mo` from the repository root.
 
 ```bash
 rumoca compile Model.mo --target c-ode -o out -v

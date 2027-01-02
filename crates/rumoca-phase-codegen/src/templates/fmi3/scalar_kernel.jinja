@@ -1152,6 +1152,36 @@ static {{ prefix }}Status settle_assertion_event(ModelInstance* m, bool update_h
 {%- if variable.value_kind == "Real" %}RMC_KIND_FLOAT64{% elif variable.value_kind == "Enumeration" %}{{ enumeration_kind }}{% elif variable.value_kind == "Integer" %}{{ integer_kind }}{% elif variable.value_kind == "Boolean" %}RMC_KIND_BOOLEAN{% elif variable.value_kind == "String" %}RMC_KIND_STRING{% else %}{{ fail("unsupported-feature:fmi.c.value-kind " ~ variable.value_kind) }}{% endif -%}
 {%- endmacro %}
 
+{#- Both ABIs read a checked inventory. A different observation may replace
+    the solver coordinates just read. Freeze each successful value before
+    that happens, and publish only after all observations and conversions
+    have succeeded. A single stable observation borrows storage directly. -#}
+{%- macro numeric_reads(reads) %}
+typedef enum { RMC_READ_INVALID, RMC_READ_PUBLIC, RMC_READ_SEPARATE } RmcReadScope;
+static inline RmcReadScope rmc_read_scope(const RmcValueReference* ref) {
+    switch (ref->column) {
+{%- for read in reads %}
+    case RMC_COLUMN_{{ read.column }}: return RMC_READ_{{ read.scope | upper }};
+{%- endfor %}
+    default: return RMC_READ_INVALID;
+    }
+}
+typedef struct {
+    double local[16];
+    double* values;
+} RmcReadSnapshot;
+static inline bool rmc_begin_read(ModelInstance* m, RmcReadSnapshot* snap, size_t count) {
+    snap->values = NULL;
+    if (!count) return true;
+    snap->values = count <= sizeof(snap->local)/sizeof(double) ? snap->local
+        : rmc_instance_allocate(m, count, sizeof(double));
+    return snap->values != NULL;
+}
+static inline void rmc_end_read(ModelInstance* m, RmcReadSnapshot* snap) {
+    if (snap->values && snap->values != snap->local) rmc_instance_free(m, snap->values);
+}
+{%- endmacro %}
+
 {#- Public signed Integer conversion is checked before any request output is written. -#}
 {%- macro integer_publication() %}
 static bool rmc_integer_public_value(double value, unsigned bits, size_t literals) {
@@ -1179,14 +1209,40 @@ static const char* const rmc_text_start[{{ texts|length }}] = {
 {%- endfor %}
 };
 static const char* rmc_text(const ModelInstance* m, size_t index) { return m->text[index]; }
-static bool rmc_set_text(ModelInstance* m, size_t index, const char* value) {
+static char* rmc_copy_text(ModelInstance* m, const char* value) {
     size_t length = strlen(value);
-    if (length == SIZE_MAX) return false;
+    if (length == SIZE_MAX) return NULL;
     char* copy = rmc_instance_allocate(m, length + 1, sizeof(char));
-    if (!copy) return false;
+    if (!copy) return NULL;
     memcpy(copy, value, length + 1);
-    rmc_instance_free(m, m->text_owned[index]); m->text_owned[index] = copy; m->text[index] = copy;
+    return copy;
+}
+static void rmc_install_text(ModelInstance* m, size_t index, char* copy) {
+    rmc_instance_free(m, m->text_owned[index]);
+    m->text_owned[index] = copy; m->text[index] = copy;
+}
+static bool rmc_set_text(ModelInstance* m, size_t index, const char* value) {
+    char* copy = rmc_copy_text(m, value);
+    if (!copy) return false;
+    rmc_install_text(m, index, copy);
     return true;
+}
+/* The caller has validated the whole request and all text pointers. Stage
+   every copy before releasing any currently published string: allocation
+   failure leaves the model unchanged, and aliased getter pointers remain
+   live until every source has been consumed. */
+static char** rmc_stage_texts(ModelInstance* m, const char* const values[], size_t count) {
+    char** copies = rmc_instance_allocate(m, count, sizeof(*copies));
+    if (!copies) return NULL;
+    for (size_t k = 0; k < count; ++k) {
+        copies[k] = rmc_copy_text(m, values[k]);
+        if (!copies[k]) {
+            for (size_t j = 0; j < k; ++j) rmc_instance_free(m, copies[j]);
+            rmc_instance_free(m, copies);
+            return NULL;
+        }
+    }
+    return copies;
 }
 static void rmc_release_text(ModelInstance* m) {
     for (size_t k = 0; k < {{ texts|length }}; ++k) { rmc_instance_free(m, m->text_owned[k]); m->text_owned[k] = NULL; m->text[k] = rmc_text_start[k]; }
@@ -1200,7 +1256,8 @@ RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstan
 }
 {%- else %}
 static const char* rmc_text(const ModelInstance* m, size_t index) { (void)m; (void)index; return NULL; }
-static bool rmc_set_text(ModelInstance* m, size_t index, const char* value) { (void)m; (void)index; (void)value; return false; }
+static char** rmc_stage_texts(ModelInstance* m, const char* const values[], size_t count) { (void)m; (void)values; (void)count; return NULL; }
+static void rmc_install_text(ModelInstance* m, size_t index, char* copy) { (void)index; rmc_instance_free(m, copy); }
 static void rmc_release_text(ModelInstance* m) { (void)m; }
 RMC_UNUSED static inline bool rmc_own_text(ModelInstance* dst, const ModelInstance* src) { (void)dst; (void)src; return true; }
 {%- endif %}

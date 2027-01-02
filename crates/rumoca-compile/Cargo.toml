@@ -42,6 +42,11 @@ toml = { workspace = true }
 thiserror = { workspace = true }
 blake3 = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sha1 = { workspace = true }
+tempfile = { workspace = true }
+walkdir = { workspace = true }
+
 [dev-dependencies]
 rumoca-eval-dae = { workspace = true }
 tempfile = { workspace = true }

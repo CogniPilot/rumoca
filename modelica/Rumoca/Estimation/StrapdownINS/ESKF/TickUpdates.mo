@@ -157,4 +157,10 @@ package TickUpdates "Bounded gated state updates for the sampled dispatcher"
       next := copyState(previous);
     end if;
   end FallbackHoldTick;
+  annotation(Documentation(info="<html>
+<p>Each sensor update returns the next filter state along with its decision. Inspect
+<code>accepted</code> and <code>outcome</code> before interpreting <code>nis</code>, the
+normalized innovation squared. The fallback reports zero-velocity and position decisions
+separately.</p>
+</html>"));
 end TickUpdates;

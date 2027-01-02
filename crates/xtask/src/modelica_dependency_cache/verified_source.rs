@@ -2,6 +2,9 @@
 //! marker alone cannot certify source bytes: every file is checked against the
 //! checksum-verified archive before a qualified root is handed to workers.
 
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use std::collections::BTreeSet;
 
@@ -154,6 +157,3 @@ fn check_source_inventory(source: &Path, expected: &BTreeSet<PathBuf>) -> Result
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

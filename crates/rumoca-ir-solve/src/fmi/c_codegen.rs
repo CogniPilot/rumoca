@@ -1,5 +1,6 @@
 //! Consuming C profiles retain the checked component and its indicator order.
 
+mod numeric_reads;
 mod reusable_pure_calls;
 mod typed_capabilities;
 
@@ -556,6 +557,9 @@ impl FmiCCodegenView {
     pub fn solver_variable_scale(&self, index: usize) -> f64 {
         self.model().solver_variable_scale(index)
     }
+    pub fn solver_variable_nominal(&self, index: usize) -> f64 {
+        self.model().solver_variable_nominal(index)
+    }
     pub fn pure_calls(&self) -> &crate::SolvePureCallTable {
         match &self.profile {
             Profile::EventFree(v) => v.pure_calls(),
@@ -678,6 +682,10 @@ impl FmiCCodegenView {
         let metadata = self.metadata();
         entries.serialize_entry("terminals", &self.terminals)?;
         entries.serialize_entry("deployment", &self.deployment)?;
+        entries.serialize_entry(
+            "numeric_reads",
+            &numeric_reads::NumericReads::for_view(self),
+        )?;
         entries.serialize_entry("local_tensor_bytes", &self.local_tensor_bytes)?;
         for buffer in FmiInstantiationBuffer::ALL {
             entries.serialize_entry(buffer.name(), self.instantiation_values(buffer))?;
@@ -687,7 +695,16 @@ impl FmiCCodegenView {
             &super::metadata_projection::SerializedFmiVariables::borrowing(metadata.variables()),
         )?;
         entries.serialize_entry("enumerations", &metadata.enumerations())?;
+        entries.serialize_entry(
+            "unit_definitions",
+            &super::metadata_projection::unit_definitions(metadata.variables()),
+        )?;
         entries.serialize_entry("state_variable_indices", metadata.state_variable_indices())?;
+        entries.serialize_entry(
+            "state_nominals",
+            &super::metadata_projection::state_nominals(metadata)
+                .map_err(<M::Error as serde::ser::Error>::custom)?,
+        )?;
         entries.serialize_entry("state_reinitializations", &self.state_reinitializations)?;
         entries.serialize_entry(
             "derivative_value_reference_base_fmi3",
@@ -761,7 +778,24 @@ impl FmiCCodegenView {
             "accepted_assertions",
             &self.discrete_order.accepted_actions.contains(&true),
         )?;
+        entries.serialize_entry("accepted_warnings", &self.accepted_warnings())?;
+        entries.serialize_entry(
+            "needs_completed_integrator_step",
+            &super::needs_completed_integrator_step(self.problem()),
+        )?;
         self.serialize_assertion_refresh(entries, held_interval)
+    }
+
+    fn accepted_warnings(&self) -> bool {
+        matches!(
+            self.profile,
+            Profile::StaticAssertions(_) | Profile::ScalarEvents(..)
+        ) && self
+            .problem()
+            .events
+            .actions
+            .iter()
+            .any(|action| action.kind == crate::SolveEventActionKind::Warning)
     }
 
     fn serialize_assertion_refresh<M: SerializeMap>(
@@ -816,7 +850,7 @@ impl FmiCCodegenView {
 
 impl Serialize for FmiCCodegenView {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_map(Some(27))?;
+        let mut entries = serializer.serialize_map(None)?;
         self.serialize_entries(&mut entries)?;
         entries.end()
     }

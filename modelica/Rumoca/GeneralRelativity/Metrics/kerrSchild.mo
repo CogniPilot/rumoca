@@ -20,8 +20,8 @@ algorithm
   annotation(Documentation(info="<html>
 <p><code>g<sub>&mu;&nu;</sub> = &eta;<sub>&mu;&nu;</sub> + f k<sub>&mu;</sub>k<sub>&nu;</sub></code> with the
 null covector <code>k = (1, (rx + ay)/(r&sup2; + a&sup2;), (ry &minus; ax)/(r&sup2; + a&sup2;), z/r)</code> and
-<code>f = r&sup2;(r<sub>s</sub>r &minus; r<sub>Q</sub>&sup2;)/(r&sup4; + a&sup2;z&sup2;)</code>, where the Boyer-Lindquist
-radius solves <code>r&sup4; &minus; (x&sup2; + y&sup2; + z&sup2; &minus; a&sup2;)r&sup2; &minus; a&sup2;z&sup2; = 0</code>. Since
+<code>f = r&sup2;(r<sub>s</sub>r &minus; r<sub>Q</sub>&sup2;)/(r<sup>4</sup> + a&sup2;z&sup2;)</code>, where the Boyer-Lindquist
+radius solves <code>r<sup>4</sup> &minus; (x&sup2; + y&sup2; + z&sup2; &minus; a&sup2;)r&sup2; &minus; a&sup2;z&sup2; = 0</code>. Since
 <code>k</code> is null for <code>&eta;</code>, the inverse is exactly
 <code>g<sup>&mu;&nu;</sup> = &eta;<sup>&mu;&nu;</sup> &minus; f k<sup>&mu;</sup>k<sup>&nu;</sup></code>.</p>
 <p>Special cases: <code>a = r<sub>Q</sub> = 0</code> is Schwarzschild in ingoing Eddington-Finkelstein form,

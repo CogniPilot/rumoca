@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use super::{
     IntegerEvalEnv, MAX_EXPR_EVAL_DEPTH, ast, eval_integer_binary, eval_integer_function_call,
     evaluate_component_condition_with_depth, evaluate_enum_equality_with_depth,
@@ -1187,6 +1190,3 @@ fn shape_component_ref_is_static(
     // by evaluate_component_condition_with_depth.
     true
 }
-
-#[cfg(test)]
-mod tests;

@@ -291,6 +291,7 @@ fn extend_scenario_source_roots(
             };
             *roots = config
                 .simulation_snapshot_for_model(model_name, &fallback)
+                .map_err(|e| PyRuntimeStringError(format!("Scenario config error: {e}")))?
                 .effective
                 .source_root_paths;
         }
@@ -334,31 +335,6 @@ fn split_env_modelicapath() -> Vec<String> {
 pub(crate) fn resolve_source_root_paths(configured_paths: &[String]) -> Vec<String> {
     let env_paths = split_env_modelicapath();
     merge_source_root_paths(&env_paths, configured_paths)
-}
-
-pub(crate) fn refresh_effective_source_root_paths(
-    session: &mut Session,
-    configured_paths: &[String],
-    effective_paths: &mut Vec<String>,
-) {
-    let next_paths = resolve_source_root_paths(configured_paths);
-    let next_keys = next_paths
-        .iter()
-        .map(|path| canonical_path_key(path))
-        .collect::<std::collections::HashSet<_>>();
-    for removed_path in effective_paths.iter() {
-        if next_keys.contains(&canonical_path_key(removed_path)) {
-            continue;
-        }
-        let source_set_key = source_root_source_set_key(removed_path);
-        let _ = session.replace_in_memory_source_set(
-            &source_set_key,
-            SourceRootKind::External,
-            Vec::new(),
-            None,
-        );
-    }
-    *effective_paths = next_paths;
 }
 
 fn ensure_required_source_roots_loaded(
@@ -547,6 +523,7 @@ pub(crate) fn compile_source_in_session(
     input: Source<'_>,
     source_root_paths: &[String],
 ) -> Result<(HighLevelCompilationResult, String), PyRuntimeStringError> {
+    inputs.select_roots(source_root_paths);
     ensure_required_source_roots_loaded(&mut inputs.compiler, source, source_root_paths)?;
     let file_name = inputs.load_local(input, source)?;
     let session = &mut inputs.compiler;

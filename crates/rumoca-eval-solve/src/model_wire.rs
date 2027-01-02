@@ -65,13 +65,6 @@ fn wire_from_validated_model(
     ) {
         return Err(SolveModelWireError::UnsupportedMassMatrix);
     }
-    validate_correlations(CorrelationView {
-        problem: &model.problem,
-        initial_y: &model.initial_y,
-        solver_nominals: &model.solver_nominals,
-        parameters: &model.parameters,
-        visible_projection: model.visible_projection.inputs(),
-    })?;
     Ok(SolveModelWireRef {
         schema_version: SOLVE_MODEL_SCHEMA_VERSION,
         pure_calls: model.pure_calls.to_wire(),
@@ -145,13 +138,13 @@ fn replay_solve_model(
             expected: SOLVE_MODEL_SCHEMA_VERSION,
         });
     }
-    validate_correlations(CorrelationView {
-        problem: &problem,
-        initial_y: &initial_y,
-        solver_nominals: &solver_nominals,
-        parameters: &parameters,
-        visible_projection: &visible_projection,
-    })?;
+    solve::validate_runtime_value_correlations(
+        &problem.layout,
+        &initial_y,
+        &solver_nominals,
+        &parameters,
+    )
+    .map_err(|error| SolveModelWireError::Root(error.to_string()))?;
     let visible_projection = solve::VisibleProjection::construct(&problem, visible_projection)
         .map_err(|error| SolveModelWireError::Root(error.to_string()))?;
     solve::validate_problem_pure_call_sites(&problem, &pure_calls)
@@ -181,66 +174,9 @@ fn replay_solve_model(
         .map_err(|error| SolveModelWireError::Root(error.to_string()))
 }
 
-struct CorrelationView<'model> {
-    problem: &'model solve::SolveProblem,
-    initial_y: &'model solve::SolveInitialValues,
-    solver_nominals: &'model [f64],
-    parameters: &'model solve::SolveInitialValues,
-    visible_projection: &'model [solve::VisibleProjectionInput],
-}
-
-fn validate_correlations(view: CorrelationView<'_>) -> Result<(), SolveModelWireError> {
-    for values in [view.initial_y, view.parameters] {
-        values
-            .require_finite()
-            .map_err(|error| SolveModelWireError::Root(error.to_string()))?;
-    }
-    require_vector_length(
-        "initial_y",
-        view.problem.layout.y_scalars(),
-        view.initial_y.len(),
-    )?;
-    require_vector_length(
-        "solver_nominals",
-        view.problem.layout.y_scalars(),
-        view.solver_nominals.len(),
-    )?;
-    require_vector_length(
-        "parameters",
-        view.problem.layout.p_scalars(),
-        view.parameters.len(),
-    )?;
-    solve::VisibleProjection::check_inputs(view.problem, view.visible_projection)
-        .map_err(|error| SolveModelWireError::Root(error.to_string()))?;
-    Ok(())
-}
-
-fn require_vector_length(
-    field: &'static str,
-    expected: usize,
-    actual: usize,
-) -> Result<(), SolveModelWireError> {
-    if actual == expected {
-        return Ok(());
-    }
-    Err(SolveModelWireError::VectorLength {
-        field,
-        expected,
-        actual,
-    })
-}
-
 #[derive(Debug)]
 pub enum SolveModelWireError {
-    SchemaVersion {
-        actual: u16,
-        expected: u16,
-    },
-    VectorLength {
-        field: &'static str,
-        expected: usize,
-        actual: usize,
-    },
+    SchemaVersion { actual: u16, expected: u16 },
     UnsupportedMassMatrix,
     ArtifactDerivation(crate::ad::SolveDerivationError),
     Root(String),
@@ -252,14 +188,6 @@ impl std::fmt::Display for SolveModelWireError {
             Self::SchemaVersion { actual, expected } => write!(
                 formatter,
                 "unsupported SolveModel schema_version {actual}; expected {expected}"
-            ),
-            Self::VectorLength {
-                field,
-                expected,
-                actual,
-            } => write!(
-                formatter,
-                "SolveModel {field} contains {actual} entries, expected {expected}"
             ),
             Self::UnsupportedMassMatrix => formatter.write_str(
                 "canonical SolveModel wire cannot encode a caller-selected non-identity mass matrix",
@@ -313,4 +241,90 @@ mod tests {
         );
         assert!(SolveModelWireError::Root("bad".into()).source().is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn wire_reissues_omitting_derivative_pattern_from_the_replayed_source_owner() {
+    let span = rumoca_core::Span::from_offsets(
+        rumoca_core::SourceId::from_source_name("wire-owner.mo"),
+        0,
+        1,
+    );
+    let rows = solve::ScalarProgramBlock::with_source_span(
+        vec![vec![
+            solve::LinearOp::LoadY { dst: 0, index: 0 },
+            solve::LinearOp::StoreOutput { src: 0 },
+        ]],
+        span.require_provenance("wire owner fixture").unwrap(),
+    )
+    .unwrap();
+    let layout = solve::VarLayout::from_parts(
+        [(String::from("x"), solve::scalar_slot_y(0))]
+            .into_iter()
+            .collect(),
+        1,
+        1,
+    );
+    let mut problem = solve::SolveProblem::with_derivative_rhs(
+        solve::ComputeBlock::from_scalar_program_block(rows),
+        layout,
+    )
+    .unwrap();
+    let pure_calls = solve::SolvePureCallTable::default();
+    problem.continuous.refresh_owners =
+        crate::refresh_plan::build_continuous_refresh_owners_with_calls(
+            &mut problem,
+            &pure_calls,
+            solve::RefreshProfile::Scalar,
+        )
+        .unwrap();
+    let artifacts = crate::artifacts::lower_solve_artifacts_with_calls(
+        &problem,
+        &pure_calls,
+        solve::MassMatrix::Identity,
+    )
+    .unwrap();
+    let model = solve::SolveModel {
+        problem,
+        pure_calls,
+        artifacts,
+        initial_y: solve::SolveInitialValues::repeat(0., 1).unwrap(),
+        solver_nominals: vec![1.],
+        parameters: solve::SolveInitialValues::repeat(0., 1).unwrap(),
+        ..Default::default()
+    };
+    let relation = model
+        .artifacts
+        .continuous
+        .structural
+        .derivative()
+        .unwrap()
+        .pattern();
+    assert!(relation.contains(0, 0));
+    assert!(!relation.contains(0, 1));
+    let wire = serde_json::to_value(solve_model_wire(&model).unwrap()).unwrap();
+    let replay = deserialize_validated_solve_model(wire).unwrap();
+    let replay_relation = replay
+        .model()
+        .artifacts
+        .continuous
+        .structural
+        .derivative()
+        .unwrap()
+        .pattern();
+    assert!(replay_relation.contains(0, 0));
+    assert!(!replay_relation.contains(0, 1));
+    assert!(
+        !model
+            .artifacts
+            .continuous
+            .full_jacobian_v
+            .shares_program_owner(&replay.model().artifacts.continuous.full_jacobian_v)
+    );
+    // Replacing replayed source's relation with the old independently minted
+    // equivalent proof cannot masquerade as checked same-root authority.
+    let mut detached = replay.into_model();
+    detached.artifacts.continuous.structural = model.artifacts.continuous.structural.clone();
+    assert!(solve::ValidatedSolveModel::new(detached).is_err());
 }

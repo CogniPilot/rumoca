@@ -64,4 +64,11 @@ package Continuation "Adaptive continuation from a simplified system to the actu
     (step,exhausted) := retry(upper-lower,minimum);
     candidate := propose(lower,step);
   end interiorStart;
+  annotation(Documentation(info="<html>
+<p>The continuation parameter runs from the simplified problem at zero to the actual
+equations at one.
+<a href=\"modelica://Rumoca.DifferentialEquations.Continuation.propose\">propose</a>
+caps the next parameter at one. A failed trial can be retried at a smaller increment.
+The default initial spacing is 0.125.</p>
+</html>"));
 end Continuation;

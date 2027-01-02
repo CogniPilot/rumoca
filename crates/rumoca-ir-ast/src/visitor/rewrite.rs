@@ -30,150 +30,101 @@ pub trait ExpressionTransformer {
     }
 
     /// Recursively transform an expression using the default traversal.
-    // SPEC_0021: Exception - exhaustive visitor transform over AST expression variants.
-    #[allow(clippy::too_many_lines)]
     fn walk_expression(&mut self, expr: Expression) -> Expression {
+        use Expression::*;
+        let span = expr.span();
         match expr {
-            Expression::Empty { span } => Expression::Empty { span },
-            Expression::Terminal {
-                terminal_type,
-                token,
-                span,
-            } => Expression::Terminal {
-                terminal_type,
-                token,
-                span,
-            },
-            Expression::Range {
-                start,
-                step,
-                end,
-                span,
-            } => Expression::Range {
+            Empty { .. } | Terminal { .. } => expr,
+            Range {
+                start, step, end, ..
+            } => Range {
                 start: self.transform_arc(start),
                 step: step.map(|s| self.transform_arc(s)),
                 end: self.transform_arc(end),
                 span,
             },
-            Expression::Unary { op, rhs, span } => Expression::Unary {
+            Unary { op, rhs, .. } => Unary {
                 op,
                 rhs: self.transform_arc(rhs),
                 span,
             },
-            Expression::Binary { op, lhs, rhs, span } => Expression::Binary {
+            Binary { op, lhs, rhs, .. } => Binary {
                 op,
                 lhs: self.transform_arc(lhs),
                 rhs: self.transform_arc(rhs),
                 span,
             },
-            Expression::ComponentReference(cr) => self.transform_component_reference(cr),
-            Expression::FunctionCall {
+            ComponentReference(cr) => self.transform_component_reference(cr),
+            FunctionCall {
                 comp,
                 args,
                 is_partial_application,
-                span,
+                ..
             } => self.transform_function_call(comp, args, is_partial_application, span),
-            Expression::ClassModification {
+            ClassModification {
                 target,
                 modifications,
                 each_flags,
                 final_flags,
                 redeclare_flags,
                 binding,
-                span,
-            } => Expression::ClassModification {
+                ..
+            } => ClassModification {
                 target: self.transform_component_ref_inner(target),
-                modifications: modifications
-                    .into_iter()
-                    .map(|m| self.transform_expression(m))
-                    .collect(),
+                modifications: transform_elements(self, modifications),
                 each_flags,
                 final_flags,
                 redeclare_flags,
                 binding: binding.map(|value| self.transform_arc(value)),
                 span,
             },
-            Expression::NamedArgument { name, value, span } => Expression::NamedArgument {
+            NamedArgument { name, value, .. } => NamedArgument {
                 name,
                 value: self.transform_arc(value),
                 span,
             },
-            Expression::Modification {
-                target,
-                value,
-                span,
-            } => Expression::Modification {
+            Modification { target, value, .. } => Modification {
                 target: self.transform_component_ref_inner(target),
                 value: self.transform_arc(value),
                 span,
             },
-            Expression::Array {
-                elements,
-                kind,
-                span,
-            } => Expression::Array {
-                elements: elements
-                    .into_iter()
-                    .map(|e| self.transform_expression(e))
-                    .collect(),
+            Array { elements, kind, .. } => Array {
+                elements: transform_elements(self, elements),
                 kind,
                 span,
             },
-            Expression::Tuple { elements, span } => Expression::Tuple {
-                elements: elements
-                    .into_iter()
-                    .map(|e| self.transform_expression(e))
-                    .collect(),
+            Tuple { elements, .. } => Tuple {
+                elements: transform_elements(self, elements),
                 span,
             },
-            Expression::If {
+            If {
                 branches,
                 else_branch,
-                span,
-            } => Expression::If {
-                branches: branches
-                    .into_iter()
-                    .map(|(c, t)| (self.transform_expression(c), self.transform_expression(t)))
-                    .collect(),
-                else_branch: self.transform_arc(else_branch),
-                span,
-            },
-            Expression::Parenthesized { inner, span } => Expression::Parenthesized {
+                ..
+            } => transform_branches(self, branches, else_branch, span),
+            Parenthesized { inner, .. } => Parenthesized {
                 inner: self.transform_arc(inner),
                 span,
             },
-            Expression::ArrayComprehension {
+            ArrayComprehension {
                 expr,
                 indices,
                 filter,
-                span,
-            } => Expression::ArrayComprehension {
-                expr: self.transform_arc(expr),
-                indices: indices
-                    .into_iter()
-                    .map(|idx| self.transform_for_index(idx))
-                    .collect(),
-                filter: filter.map(|f| self.transform_arc(f)),
-                span,
-            },
-            Expression::ArrayIndex {
-                base,
-                subscripts,
-                span,
-            } => Expression::ArrayIndex {
+                ..
+            } => transform_comprehension(self, expr, indices, filter, span),
+            ArrayIndex {
+                base, subscripts, ..
+            } => ArrayIndex {
                 base: self.transform_arc(base),
-                subscripts: subscripts
-                    .into_iter()
-                    .map(|s| self.transform_subscript(s))
-                    .collect(),
+                subscripts: transform_subscripts(self, subscripts),
                 span,
             },
-            Expression::FieldAccess {
+            FieldAccess {
                 base,
                 field,
                 field_def_id,
-                span,
-            } => Expression::FieldAccess {
+                ..
+            } => FieldAccess {
                 base: self.transform_arc(base),
                 field,
                 field_def_id,
@@ -191,10 +142,7 @@ pub trait ExpressionTransformer {
     fn transform_component_ref_inner(&mut self, mut cr: ComponentReference) -> ComponentReference {
         for part in &mut cr.parts {
             if let Some(subscripts) = &mut part.subs {
-                *subscripts = subscripts
-                    .drain(..)
-                    .map(|subscript| self.transform_subscript(subscript))
-                    .collect();
+                *subscripts = transform_subscripts(self, std::mem::take(subscripts));
             }
         }
         cr
@@ -210,10 +158,7 @@ pub trait ExpressionTransformer {
     ) -> Expression {
         Expression::FunctionCall {
             comp: self.transform_component_ref_inner(comp),
-            args: args
-                .into_iter()
-                .map(|a| self.transform_expression(a))
-                .collect(),
+            args: transform_elements(self, args),
             is_partial_application,
             span,
         }
@@ -234,5 +179,65 @@ pub trait ExpressionTransformer {
             Subscript::Expression(expr) => Subscript::Expression(self.transform_expression(expr)),
             other => other,
         }
+    }
+}
+
+fn transform_elements<T: ExpressionTransformer + ?Sized>(
+    visitor: &mut T,
+    elements: Vec<Expression>,
+) -> Vec<Expression> {
+    elements
+        .into_iter()
+        .map(|expr| visitor.transform_expression(expr))
+        .collect()
+}
+
+fn transform_subscripts<T: ExpressionTransformer + ?Sized>(
+    visitor: &mut T,
+    subscripts: Vec<Subscript>,
+) -> Vec<Subscript> {
+    subscripts
+        .into_iter()
+        .map(|sub| visitor.transform_subscript(sub))
+        .collect()
+}
+
+fn transform_branches<T: ExpressionTransformer + ?Sized>(
+    visitor: &mut T,
+    branches: Vec<(Expression, Expression)>,
+    else_branch: Arc<Expression>,
+    span: rumoca_core::Span,
+) -> Expression {
+    Expression::If {
+        branches: branches
+            .into_iter()
+            .map(|(condition, value)| {
+                (
+                    visitor.transform_expression(condition),
+                    visitor.transform_expression(value),
+                )
+            })
+            .collect(),
+        else_branch: visitor.transform_arc(else_branch),
+        span,
+    }
+}
+
+fn transform_comprehension<T: ExpressionTransformer + ?Sized>(
+    visitor: &mut T,
+    expr: Arc<Expression>,
+    indices: Vec<ForIndex>,
+    filter: Option<Arc<Expression>>,
+    span: rumoca_core::Span,
+) -> Expression {
+    // Stateful visitors observe source order: body, index ranges, then filter.
+    Expression::ArrayComprehension {
+        expr: visitor.transform_arc(expr),
+        indices: indices
+            .into_iter()
+            .map(|index| visitor.transform_for_index(index))
+            .collect(),
+        filter: filter.map(|value| visitor.transform_arc(value)),
+        span,
     }
 }

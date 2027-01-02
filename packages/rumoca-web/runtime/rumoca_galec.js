@@ -17,7 +17,7 @@
 // from (the addon wasm sits next to it); pass "./" from a worker co-located
 // with the package.
 
-/** The three GALEC codegen targets served by the addon (all ir = "dae"). */
+/** The three GALEC codegen targets served by the addon. */
 export const GALEC_TARGETS = Object.freeze([
   "galec",
   "galec-production",
@@ -75,7 +75,7 @@ function parseAddonJson(text, context) {
 /**
  * Compile the workspace sources in the addon and project the model to
  * `target`, returning the parsed success payload
- * `{ ok, target, model_identifier, alg, c_header, c_source }`.
+ * `{ ok, target, model_identifier, files, alg, c_header, c_source }`.
  *
  * `workspaceSources` is a JSON object string mapping each document path to its
  * Modelica text — the same map the core compile uses — so a model spanning
@@ -167,14 +167,6 @@ export async function galecDefinition(
   ]);
 }
 
-function galecCResultToFiles(result) {
-  const base = String(result?.model_identifier || "model");
-  return [
-    { path: `${base}.h`, content: String(result?.c_header ?? "") },
-    { path: `${base}.c`, content: String(result?.c_source ?? "") },
-  ];
-}
-
 /**
  * Parse edited GALEC `.alg` text and render the derived C header/source.
  * Unlike `renderGalecTargetFiles`, this path does not recompile Modelica:
@@ -205,33 +197,53 @@ export async function renderGalecCFromAlg(
   if (!parsed || parsed.ok !== true) {
     throw new Error((parsed && parsed.error) || "GALEC-to-C generation failed");
   }
-  return galecCResultToFiles(parsed);
+  return checkedSourceFiles(target, parsed, true);
 }
 
-/**
- * Shape a GALEC addon result into the `{ path, content }[]` file list used by
- * the codegen presentation (the same shape `render_target` returns), so the
- * generated artifacts can be written and inspected like any other target.
- *
- * The `.alg` (eFMI Algorithm Code) is always produced; the two C tracks add the
- * `.h` header and `.c` source. Paths are flat leaf names — the identity-free
- * addon does not mint the eFMU container (manifests / __content.xml / SHA-1
- * checksums), so it would be dishonest to wrap these in an AlgorithmCode/…
- * container layout; that packaging is the native CLI's job.
- */
-export function galecResultToFiles(target, result) {
-  // Name the files with the SAME identifier the addon used (dots -> underscores)
-  // so the generated `#include "<id>.h"` resolves. Using the bare model leaf
-  // would break C compilation for a package-qualified model (`MyLib.Demo` emits
-  // `#include "MyLib_Demo.h"`, not `Demo.h`). The addon always supplies
-  // `model_identifier`.
-  const base = String(result?.model_identifier || "model");
-  const files = [{ path: `${base}.alg`, content: String(result?.alg ?? "") }];
-  if (target === "galec-production" || target === "embedded-c-galec") {
-    files.push({ path: `${base}.h`, content: String(result?.c_header ?? "") });
-    files.push({ path: `${base}.c`, content: String(result?.c_source ?? "") });
+// Rust owns manifest selection, rendering and opening order. Never synthesize
+// files from the legacy model-only fields, which cannot represent shared sources.
+function checkedSourceFiles(target, result, edited) {
+  const { model_identifier: model, files } = result ?? {};
+  if (!isGalecTarget(target) || result?.ok !== true || result.target !== target ||
+      typeof model !== "string" || !model.trim() || !Array.isArray(files) || !files.length) {
+    throw new Error("Expected a GALEC source file list for this target. Rebuild the addon.");
+  }
+  const names = new Set();
+  const hasAlg = !edited && target !== "embedded-c-galec";
+  const hasC = target !== "galec";
+  for (const file of files) {
+    const { path, content } = file ?? {};
+    if (typeof path !== "string" || path.trim() !== path || /[\\/:\0]/.test(path) ||
+        !(hasAlg && path === model + ".alg" || hasC && /^.+\.[ch]$/.test(path)) ||
+        names.has(path) || typeof content !== "string" || !content.trim()) {
+      throw new Error("Invalid, duplicate or empty GALEC source file");
+    }
+    names.add(path);
+  }
+  if (files[0].path !== model + (hasAlg ? ".alg" : ".c") ||
+      (hasC && (!names.has(model + ".h") || !names.has(model + ".c")))) {
+    throw new Error("Incomplete or misordered GALEC model files");
+  }
+  if (hasC) {
+    // Both C targets emit a model pair and a model-independent kernel pair.
+    // Rust owns the filenames. Reject truncated lists before publication.
+    let sharedPairs = 0;
+    for (const name of names) {
+      if (name.endsWith(".alg")) continue;
+      const stem = name.slice(0, -2);
+      if (!names.has(stem + ".h") || !names.has(stem + ".c")) {
+        throw new Error("Incomplete GALEC C source pair");
+      }
+      if (stem !== model && name.endsWith(".c")) sharedPairs++;
+    }
+    if (!sharedPairs) throw new Error("Missing GALEC shared sources");
   }
   return files;
+}
+
+/** Return the flat source preview, opening the model .alg or its C-only .c first. */
+export function galecResultToFiles(target, result) {
+  return checkedSourceFiles(target, result, false);
 }
 
 /**

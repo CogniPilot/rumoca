@@ -74,7 +74,7 @@ Keep the public vocabulary small and composable. The defaults work for a new wor
 | Theme and typography | Semantic colors, text roles, font asset and fallback family, weight, size, line height, numeric alignment and focus treatment | Glyph shaping, font fallback, atlas caching and physical pixel scale |
 | Instrument | Reusable map, time series, timing bars, camera feed, compass or gauge with named inputs and relevant interaction | A shared drawing primitive and an accessible text equivalent |
 
-The existing display dialog illustrates the declaration style. This excerpt is from [GUI/package.mo](../../../../modelica/Rumoca/GUI/package.mo).
+The existing display dialog illustrates the declaration style. This excerpt is from [GUI/package.mo](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/GUI/package.mo).
 
 ```modelica
 parameter Dialog display(id="display", label="Display options", row=1);
@@ -94,7 +94,7 @@ The current record uses strings for roles and references. Evolve closed vocabula
 4. At attachment, check schema and capability compatibility. Refuse a missing required action with a useful diagnostic. Give optional actions an explicit fallback or disabled reason. Untrusted pack text remains data.
 5. Rebuild a description and reload the viewer for a styling edit. Recompile the physical model only when executable semantics or its interface change.
 
-See [the composition proposal](../../../../spec/SPEC_0058_SIMULATION_SYSTEM_COMPOSITION.md), [IR and checked views](../../../../spec/SPEC_0007_IR_PIPELINE.md) and [FMI execution](../../../../spec/SPEC_0038_UNIFIED_FMI_EXECUTION.md).
+See [the composition proposal](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0058_SIMULATION_SYSTEM_COMPOSITION.md), [IR and checked views](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0007_IR_PIPELINE.md) and [FMI execution](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0038_UNIFIED_FMI_EXECUTION.md).
 
 ## How the viewer draws and interacts
 
@@ -128,7 +128,7 @@ For multiplayer, attach to a room through the same interface as a local session.
 
 ## Restoring the Ocean interface
 
-Use the [Ocean interface checklist](ocean-gui-checklist.md) to measure migration by user tasks. A tab with the right label proves navigation only. The legacy [Ocean page](../../../../packages/lab/viewer/index.html) contains dynamic content, hidden controls and custom canvases. Counting IDs gives a useful inventory, but no reliable completion percentage.
+Use the [Ocean interface checklist](https://github.com/CogniPilot/rumoca/blob/main/docs/dev-guide/src/runtime/ocean-gui-checklist.md) to measure migration by user tasks. A tab with the right label proves navigation only. The legacy [Ocean page](https://github.com/CogniPilot/rumoca/blob/c277a9bf5b65ff546c90055af0f85bd98a1ed895/packages/sim/viewer/index.html) contains dynamic content, hidden controls and custom canvases. Counting IDs gives a useful inventory, but no reliable completion percentage.
 
 | Task | Required behavior and evidence |
 | --- | --- |
@@ -166,7 +166,7 @@ This is a design review of relevant research, standards and working toolkits. It
 
 ## Where we are
 
-The [Modelica library](../../../../modelica/Rumoca/GUI/package.mo) declares the default controls, launcher and display options. The [action template](../../../../packages/lab/gui-actions.rs.jinja) generates Rust widgets for both Lab hosts. A [second template](../../../../packages/lab/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](../../../../packages/lab/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
+The [Modelica library](https://github.com/CogniPilot/rumoca/blob/main/modelica/Rumoca/GUI/package.mo) declares the default controls, launcher and display options. The [action template](https://github.com/CogniPilot/rumoca/blob/main/packages/lab/gui-actions.rs.jinja) generates Rust widgets for both Lab hosts. A [second template](https://github.com/CogniPilot/rumoca/blob/main/packages/lab/gui-actions.mjs.jinja) serves the existing browser controls. The [display template](https://github.com/CogniPilot/rumoca/blob/main/packages/lab/gui-dialog.rs.jinja) generates typed fields, themes, labels, rows, shortcuts and defaults. Native and Wasm share the Rust layout and input handlers. The display dialog supports three palettes, text size, a frame counter and CPU or GPU choice. The editor, more general typed bindings, Ocean parity, accessibility and performance each need their own verification.
 
 ### Checking the display layout
 

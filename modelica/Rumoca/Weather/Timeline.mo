@@ -22,6 +22,11 @@ package Timeline "Sample observations and operator edits on a common simulation 
     high = clear.high;
     hail = clear.hail;
     visibility = noEvent(if siteVisibility >= 1 then siteVisibility else clear.visibility);
+    annotation(Documentation(info="<html>
+<p>Set <code>epoch</code> to Unix UTC seconds at the start and <code>seconds</code> to
+elapsed time. Base temperature falls by 0.0065 K per metre above mean sea level from
+288.15 K. The site supplies low cloud cover. Rain, snow and hail start at zero.</p>
+</html>"));
   end ForecastSource;
 
   model WindSample "Coherent lulls, gust fronts and bearing changes on the elapsed simulation clock"
@@ -39,6 +44,11 @@ package Timeline "Sample observations and operator edits on a common simulation 
     scale = 1+gustiness*(0.14*swell+0.47*(gust-0.21)+0.06*sin(1.89*seconds));
     windEast = scale*(east*cos(turn)-north*sin(turn));
     windNorth = scale*(east*sin(turn)+north*cos(turn));
+    annotation(Documentation(info="<html>
+<p>The input wind components point east and north in m/s. A common time-dependent turn
+and scale change both components. Set <code>gustiness</code> to zero to recover the
+supplied wind exactly. A calm input remains calm even with gusts enabled.</p>
+</html>"));
   end WindSample;
 
   model ForecastClock "Anchor the chosen UTC instant and include edits at the rounded solver boundary"
@@ -47,6 +57,11 @@ package Timeline "Sample observations and operator edits on a common simulation 
   equation
     epoch = utc-seconds;
     sampleTime = seconds+1e-9;
+    annotation(Documentation(info="<html>
+<p>Subtract elapsed simulation seconds from Unix UTC seconds to recover the origin. The
+sample time is elapsed time plus one nanosecond to include edits on a rounded solver
+boundary.</p>
+</html>"));
   end ForecastClock;
 
   model ForecastFields "The physical domains of a decoded observation or partial edit"
@@ -61,6 +76,11 @@ package Timeline "Sample observations and operator edits on a common simulation 
     middleValid = noEvent(if middle >= 0 and middle <= 1 then 1 else 0);
     highValid = noEvent(if high >= 0 and high <= 1 then 1 else 0);
     visibilityValid = noEvent(if visibility >= 1 then 1 else 0);
+    annotation(Documentation(info="<html>
+<p>Each validity output is 1 or 0. Check fields independently so that one bad value need
+not invalidate a partial edit. Zero precipitation is valid, but temperature must
+exceed zero kelvin and visibility must be at least one metre.</p>
+</html>"));
   end ForecastFields;
 
   model ForecastFrame "Hold the first observation before its validity time, then advance at each UTC boundary"
@@ -69,6 +89,11 @@ package Timeline "Sample observations and operator edits on a common simulation 
   equation
     current = noEvent(if first > 0 or validUtc <= utc then 1 else 0);
     nextTime = validUtc-epoch;
+    annotation(Documentation(info="<html>
+<p>Set <code>first</code> positive for the initial observation to use it even before its
+timestamp. Later observations become current at equality with UTC. The returned
+boundary is in seconds relative to the simulation epoch.</p>
+</html>"));
   end ForecastFrame;
 
   model ForecastEdit "An active clear restores the selected observation and quick settings before the edit"
@@ -78,6 +103,11 @@ package Timeline "Sample observations and operator edits on a common simulation 
     active = noEvent(if scheduled <= elapsed then 1 else 0);
     restore = noEvent(if active > 0 and clear > 0 then 1 else 0);
     nextTime = min(observationDue,scheduled);
+    annotation(Documentation(info="<html>
+<p>Use elapsed seconds for the edit and the next observation boundary. An edit becomes
+active at its scheduled time. A positive clear flag requests restoration only once the
+edit is active. The earlier boundary determines <code>nextTime</code>.</p>
+</html>"));
   end ForecastEdit;
 
   model HourlyForecast "Convert a Celsius, centimetre snowfall and percent cloud report to Conditions"
@@ -89,6 +119,11 @@ package Timeline "Sample observations and operator edits on a common simulation 
     low = lowPercent/100;
     middle = middlePercent/100;
     high = highPercent/100;
+    annotation(Documentation(info="<html>
+<p>Supply snowfall in centimetres for one hour. The conversion assumes seven units of
+snow depth per unit of liquid water depth. Thus 0.7 cm gives 1 mm/h. A cloud report of
+50 percent becomes 0.5 and 0 degrees Celsius becomes 273.15 K.</p>
+</html>"));
   end HourlyForecast;
 
   model Season "Seasonal colors and persistent snow constrained by the local freezing level"
@@ -124,6 +159,12 @@ package Timeline "Sample observations and operator edits on a common simulation 
     snowline=noEvent(if choice<.5 then max(freezingLine,
       (if winterSnowline>0 then max(winterSnowline,seasonalLine) else seasonalLine)-altitudeDatum)
       else seasonalLine-altitudeDatum);
+    annotation(Documentation(info="<html>
+<p>With <code>choice = 0</code>, UTC and latitude set the seasonal phase and the site
+temperature limits the snowline. The site limit is in metres above mean sea level,
+while the result is relative to the local origin. Forced seasons use the seasonal
+estimate directly.</p>
+</html>"));
   end Season;
 
   model SurfaceStore "Water films and snow on exposed surfaces, advanced on the simulation clock"
@@ -149,5 +190,24 @@ package Timeline "Sample observations and operator edits on a common simulation 
     water=min(1,max(0,retention*(1-(1-wetStart)*exp(-dt*impact/15))));
     pack=min(1,max(0,noEvent(if flakes>0 then 1-(1-coldStart)*exp(-dt*flakes/30)
       else coldStart-dt*(1/dryPeriod+impact/120))));
+    annotation(Documentation(info="<html>
+<p>Feed back the previous water and snow fractions and dry time in seconds. Negative
+previous time or a clock reversal starts a new session with initial wetness based on
+precipitation. Water and snow outputs are bounded visual fractions, not depths in
+millimetres.</p>
+</html>"));
   end SurfaceStore;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Weather.Timeline.ForecastClock\">ForecastClock</a> to
+relate Unix UTC seconds to elapsed seconds.
+<a href=\"modelica://Rumoca.Weather.Timeline.ForecastFrame\">ForecastFrame</a> compares
+an observation time with UTC, whereas
+<a href=\"modelica://Rumoca.Weather.Timeline.ForecastEdit\">ForecastEdit</a> compares a
+scheduled edit with elapsed time. Mixing the clocks can move an edit outside the
+simulation.</p>
+<p>For a baseline without observations,
+<a href=\"modelica://Rumoca.Weather.Timeline.ForecastSource\">ForecastSource</a> uses
+site defaults. <a href=\"modelica://Rumoca.Weather.Timeline.WindSample\">WindSample</a>
+adds repeatable wind variation at a given elapsed time.</p>
+</html>"));
 end Timeline;

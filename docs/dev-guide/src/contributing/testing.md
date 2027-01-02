@@ -2,14 +2,15 @@
 
 ## The Verification Surface
 
-`cargo xtask verify` is the umbrella for everything CI runs:
+Select a focused check while editing. From the repository root, use these
+commands to exercise several checks together or select one stage.
 
 | Command | Scope |
 |---|---|
-| `cargo xtask verify quick` | Full CI surface *except* the slow full-MSL parity gate |
-| `cargo xtask verify full` | Everything, including full-MSL parity |
-| `cargo xtask verify lint` | Formatting + clippy |
-| `cargo xtask verify workspace` | Workspace build/tests |
+| `cargo xtask verify quick` | Lint, full MSL parity, pinned corpus, architecture and workspace tests |
+| `cargo xtask verify full` | All quick stages plus examples, binaries, template runtimes, installed Python wheel and guide, coverage, docs, VS Code, browser/WASM and full-MSL editor checks |
+| `cargo xtask verify lint` | Formatting, traversal policy, path case and Clippy |
+| `cargo xtask verify workspace` | Workspace tests with MSL regressions. Python and WASM bindings have separate jobs. |
 | `cargo xtask verify docs` | Documentation build (rustdoc + mdBook books) |
 | `cargo xtask verify msl-parity` | MSL parity gate on its own |
 | `cargo xtask verify corpus-pin` | Pinned real-model corpus: the RDD2 flight stack and the MSL canary roster |
@@ -23,12 +24,14 @@ cargo xtask vscode test      # extension compile + tests
 cargo xtask playground test  # wasm build + browser smoke tests
 ```
 
-`cargo xtask playground test --part guide-tests|wasm-tests|smoke` runs one
-part of that gate; CI runs the three as parallel jobs.
+Use `cargo xtask playground test --part guide-tests` for the guide. Other
+choices are `wasm-tests` and `smoke`. CI runs the three parts in parallel.
 
-`verify quick`/`full` include the coverage, VS Code, and wasm gates, so
-they need the same prerequisites CI installs: `cargo-llvm-cov`, Node/npm,
-and the wasm Rust target/tooling.
+Both suites need external model libraries. The extra stages in `verify full`
+also need tools such as `cargo-llvm-cov`, Node/npm, the WASM target and
+the Python test environment. See [local prerequisites](https://github.com/CogniPilot/rumoca/blob/main/CONTRIBUTING.md#local-prerequisites)
+and the [suite definition](https://github.com/CogniPilot/rumoca/blob/main/crates/xtask/src/verify_cmd.rs).
+Neither command certifies a release.
 
 ### The pinned corpus
 
@@ -198,7 +201,7 @@ Plain Cargo works for tight loops:
 
 ```bash
 cargo test -p rumoca-phase-dae
-cargo test -p rumoca-phase-structural some_test_name
+cargo test -p rumoca --test architecture_hardening_test --test suite_gates
 ```
 
 When testing failure paths, assert the *specific* phase error you expect —
@@ -213,18 +216,16 @@ recorded baselines, blocking silent regressions in compile success,
 simulation success, and trace parity. Details, baseline policy, and
 promotion workflow: [MSL Quality Gate](../tooling/msl-quality-gate.md).
 
-For compiler changes that could affect MSL behavior, run the parity gate
-(or at minimum `verify quick` plus a targeted MSL model) before opening the
-PR — [SPEC_0025](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0025_PR_REVIEW_PROCESS.md)
-defines what evidence a PR needs.
+For compiler changes, report the focused suites and fixed 20-model canary
+delta for the revision under review. Only a complete comparison can support
+a full-cohort parity number. Follow [SPEC_0025](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0025_PR_REVIEW_PROCESS.md)
+and [SPEC_0033](https://github.com/CogniPilot/rumoca/blob/main/spec/SPEC_0033_DEVELOPMENT_PROCESS.md)
+for the required evidence.
 
 ## Coverage
 
-```bash
-cargo xtask coverage report
-```
-
-CI enforces a coverage gate; locally you need `cargo-llvm-cov`:
+With `cargo-llvm-cov` installed and a current `origin/main` reference,
+collect data before requesting a report.
 
 ```bash
 cargo xtask coverage run

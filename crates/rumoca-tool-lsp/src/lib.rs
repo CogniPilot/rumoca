@@ -55,3 +55,12 @@ pub fn refine_algorithm_block(
 ) -> Result<rumoca_ir_solve::SolveAlgorithmBlock, String> {
     rumoca_phase_solve::lower_algorithm_block(package, profile).map_err(|error| error.to_string())
 }
+
+/// Issue a renderable package without separating the Solve block from its source.
+pub fn refine_algorithm_package(
+    package: &rumoca_ir_galec::package::AlgorithmCodePackage,
+    profile: rumoca_ir_solve::SolveArithmeticProfile,
+) -> Result<rumoca_phase_solve::AlgorithmBlockRefinement<'_>, String> {
+    rumoca_phase_solve::AlgorithmBlockRefinement::issue(package, profile)
+        .map_err(|error| error.to_string())
+}

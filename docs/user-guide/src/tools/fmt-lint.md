@@ -4,6 +4,11 @@ Rumoca ships a formatter and a linter for Modelica source. Both accept files
 or directories (defaulting to the current directory) and are also exposed
 through the VS Code extension and LSP.
 
+Try `rumoca fmt --check examples/models/SympyDecay.mo` from the repository
+root first. A reported difference means the source would change under the
+selected settings. Without `--check`, formatting writes in place.
+Run `rumoca lint examples/models/SympyDecay.mo` separately for diagnostics.
+
 ## `rumoca fmt`
 
 ```bash

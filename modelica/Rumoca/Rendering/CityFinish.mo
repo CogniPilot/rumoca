@@ -276,4 +276,9 @@ package CityFinish "Street trees, glazed rooms and sky for the coastal and pedes
     green=(litG+lamp.greenRatio*lamp.light)*distant.fraction+amount*pane.outGreen;
     blue=(litB+lamp.blueRatio*lamp.light)*distant.fraction+amount*pane.outBlue;
   end PaneFinish;
+  annotation(Documentation(info="<html>
+<p>Supply a viewing direction to <code>CitySky</code> to evaluate the background without the
+street geometry. For a tree beside a building, use <code>CityTree</code> to express wind in
+the local tree axes before applying sway.</p>
+</html>"));
 end CityFinish;

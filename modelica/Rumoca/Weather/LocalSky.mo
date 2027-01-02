@@ -34,8 +34,23 @@ block LocalSky "Earth sky frame evaluated at display cadence, independent of the
     u3:=rotation[3,3];
     anomaly:=(357.53+0.9856003*ttDays)*Rumoca.Astronomy.pi/180;
     epoch:=86400*ttDays+0.001658*sin(anomaly)+0.000014*sin(2*anomaly);
+    annotation(Documentation(info="<html>
+<p>This function returns the east, north and up rows in order, followed by approximate
+TDB seconds from J2000 and observer latitude and longitude in degrees. Supply the east
+offset before the north offset. The function reverses that order when calling
+<a href=\"modelica://Rumoca.Geodesy.localNorthEastToLatLon\">localNorthEastToLatLon</a>.</p>
+</html>"));
   end orientation;
 equation
   (eastX,eastY,eastZ,northX,northY,northZ,upX,upY,upZ,tdb,observerLat,observerLon)=
     orientation(utc,latitude,longitude,ut1MinusUtc,taiMinusUtc,east_m,north_m);
+  annotation(Documentation(info="<html>
+<p>Supply Unix UTC seconds, time offsets in seconds and the origin latitude and longitude
+in degrees. The observer displacement is east then north in metres. The three output
+rows rotate inertial directions into local east, north and up. The caller sets the
+sampling cadence.</p>
+<p>The approximate TDB output in seconds from J2000 can be used with
+<a href=\"modelica://Rumoca.Weather.PlanetQuery\">PlanetQuery</a> after selecting the
+matching record.</p>
+</html>"));
 end LocalSky;

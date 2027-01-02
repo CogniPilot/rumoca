@@ -12,4 +12,9 @@ algorithm
       value := value * (n - factorIndex);
     end for;
   end if;
+  annotation(Documentation(info="<html>
+<p>In a power series this is the multiplier on a degree <code>n</code> term after
+differentiation. Order zero returns 1 and orders greater than <code>n</code> return 0.
+Differentiating a cubic twice gives the multiplier 6.</p>
+</html>"));
 end fallingFactorial;

@@ -48,47 +48,45 @@ impl ExpressionTransformer for QualifyReplaceableFunctionModifier<'_> {
     }
 }
 
-pub(crate) fn mark_member_function_calls_in_instance_equation(
-    inst_eq: &rumoca_ir_ast::InstanceEquation,
-    tree: &ClassTree,
-    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
-    override_functions: &OverrideFunctionMap,
-) -> rumoca_ir_ast::InstanceEquation {
-    rumoca_ir_ast::InstanceEquation {
-        equation: mark_member_function_calls_in_equation(
-            inst_eq.equation.clone(),
-            tree,
-            class_index,
-            override_functions,
-        ),
-        origin: inst_eq.origin.clone(),
-        source_scope: inst_eq.source_scope.clone(),
-        source_scope_id: inst_eq.source_scope_id,
-        span: inst_eq.span,
-    }
-}
-
-pub(crate) fn mark_member_function_calls_in_instance_statements(
-    statements: &[rumoca_ir_ast::InstanceStatement],
-    tree: &ClassTree,
-    class_index: &rumoca_ir_ast::ClassDefIndex<'_>,
-    override_functions: &OverrideFunctionMap,
-) -> Vec<rumoca_ir_ast::InstanceStatement> {
-    statements
-        .iter()
-        .map(|statement| rumoca_ir_ast::InstanceStatement {
-            statement: mark_member_function_calls_in_statement(
-                statement.statement.clone(),
-                tree,
-                class_index,
-                override_functions,
+impl FunctionOverrideRewriteContext<'_> {
+    pub(in crate::pipeline) fn mark_instance_equation(
+        &self,
+        inst_eq: &rumoca_ir_ast::InstanceEquation,
+    ) -> rumoca_ir_ast::InstanceEquation {
+        rumoca_ir_ast::InstanceEquation {
+            equation: mark_member_function_calls_in_equation(
+                inst_eq.equation.clone(),
+                self.tree,
+                self.class_index,
+                self.override_functions,
             ),
-            origin: statement.origin.clone(),
-            source_scope: statement.source_scope.clone(),
-            source_scope_id: statement.source_scope_id,
-            span: statement.span,
-        })
-        .collect()
+            origin: inst_eq.origin.clone(),
+            source_scope: inst_eq.source_scope.clone(),
+            source_scope_id: inst_eq.source_scope_id,
+            span: inst_eq.span,
+        }
+    }
+
+    pub(in crate::pipeline) fn mark_instance_statements(
+        &self,
+        statements: &[rumoca_ir_ast::InstanceStatement],
+    ) -> Vec<rumoca_ir_ast::InstanceStatement> {
+        statements
+            .iter()
+            .map(|statement| rumoca_ir_ast::InstanceStatement {
+                statement: mark_member_function_calls_in_statement(
+                    statement.statement.clone(),
+                    self.tree,
+                    self.class_index,
+                    self.override_functions,
+                ),
+                origin: statement.origin.clone(),
+                source_scope: statement.source_scope.clone(),
+                source_scope_id: statement.source_scope_id,
+                span: statement.span,
+            })
+            .collect()
+    }
 }
 
 pub(super) fn mark_member_function_calls_in_equation(

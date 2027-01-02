@@ -16,5 +16,8 @@ algorithm
     <p>A zero-order hold over a time-indexed table. Scanning the whole table
     makes the result a function of time alone, so it does not depend on when
     sampling started or on a retained row index.</p>
-  </html>"));
+  <p>Supply a nonempty, strictly increasing list of times in seconds. For activation times
+<code>{2, 5}</code>, the function returns row 1 even before 2 s and switches to row 2 at 5
+s.</p>
+</html>"));
 end activeScheduleRow;

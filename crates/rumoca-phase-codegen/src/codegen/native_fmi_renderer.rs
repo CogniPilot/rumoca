@@ -1,6 +1,6 @@
 //! Metadata-only rendering from the checked native deployment profile.
 
-use super::{CodegenError, create_environment, solve_lazy};
+use super::{CodegenError, render_inline, solve_lazy};
 use minijinja::Value;
 use rumoca_ir_solve::fmi::FmiNativeDeploymentView;
 
@@ -20,13 +20,11 @@ impl NativeFmiTemplateRenderer {
         model_name: &str,
         artifact: &T,
     ) -> Result<String, CodegenError> {
-        let mut environment = create_environment();
-        environment.add_template("inline", template)?;
-        Ok(environment
-            .get_template("inline")?
-            .render(minijinja::context! {
+        render_inline(template, |tmpl| {
+            Ok(tmpl.render(minijinja::context! {
                 fmi => self.fmi.clone(), model_name => model_name,
                 artifact => Value::from_serialize(artifact)
             })?)
+        })
     }
 }

@@ -1,10 +1,23 @@
 # Simulation Examples
 
-These scenarios run the Rumoca simulator in batch/report mode.
+Run from the repository root with the repository Rust toolchain. For a
+first batch run, use the self-contained decay model. With `rumoca` on
+your path, you can omit `cargo run -p rumoca --release --` and invoke
+`rumoca sim` directly.
 
 ```bash
-cargo run -p rumoca --release -- sim -c examples/simulation/rumoca-scenario.ball.toml
+cargo run -p rumoca --release -- sim -c examples/simulation/rumoca-scenario.sympy_decay.toml -o decay.csv
 ```
+
+Look for `time,x` and a final value near `exp(-5) ≈ 0.006738` at 10 s.
+To compare the same rate and its partial derivatives in JAX and CasADi,
+see the [code generation walkthrough](../codegen/README.md).
+
+For the bouncing ball, run
+`rumoca sim examples/models/Ball.mo --model Ball --t-end 3`. The direct
+command produces an HTML report. To run the saved ten-second scenario
+and use its plot settings, run
+`rumoca sim -c examples/simulation/rumoca-scenario.ball.toml`.
 
 Scenarios:
 

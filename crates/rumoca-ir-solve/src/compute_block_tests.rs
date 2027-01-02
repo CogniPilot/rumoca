@@ -546,3 +546,225 @@ fn output_map_from_non_affine_outputs_is_refused() {
         None
     );
 }
+
+#[test]
+fn derivative_exact_cover_rejects_holes_overlap_and_wire_mutation() {
+    let missing = ComputeBlock {
+        nodes: vec![scalar_node(vec![1])],
+    };
+    assert!(SolveProblem::with_derivative_rhs(missing, named_y_layout(&["x", "z"], 2)).is_err());
+    let overlapping = ComputeBlock {
+        nodes: vec![
+            scalar_node(vec![0]),
+            scalar_node(vec![0]),
+            scalar_node(vec![1]),
+        ],
+    };
+    assert!(
+        SolveProblem::with_derivative_rhs(overlapping, named_y_layout(&["x", "z"], 2)).is_err()
+    );
+    let good = ComputeBlock {
+        nodes: vec![scalar_node(vec![0]), scalar_node(vec![1])],
+    };
+    let problem = SolveProblem::with_derivative_rhs(good, named_y_layout(&["x", "z"], 2)).unwrap();
+    let mut wire = serde_json::to_value(problem).unwrap();
+    wire["continuous"]["derivative_rhs"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    assert!(serde_json::from_value::<SolveProblem>(wire).is_err());
+}
+
+#[test]
+fn checked_complexity_dense_affine_cover_is_one_run_even_for_huge_domain() {
+    let domain = test_domain(100_000_000);
+    let block = ComputeBlock {
+        nodes: vec![ComputeNode::Map {
+            output_map: TensorOutputMap::dense_contiguous(0, &domain).unwrap(),
+            domain,
+            base_ops: vec![
+                LinearOp::Const { dst: 0, value: 1.0 },
+                LinearOp::StoreOutput { src: 0 },
+            ],
+            load_strides: Vec::new(),
+            const_strides: Vec::new(),
+            metadata: TensorNodeMetadata::default(),
+            span: fixture_span(),
+        }],
+    };
+    block
+        .validate_exact_output_cover("dense affine cover", 100_000_000)
+        .unwrap();
+    assert!(
+        block
+            .validate_exact_output_cover("dense affine cover", 100_000_001)
+            .is_err()
+    );
+}
+
+#[test]
+fn extreme_checked_compact_domain_has_correct_tensor_output_indices() {
+    let mut domain = test_domain(3);
+    domain.binders[0].lower = i64::MIN;
+    domain.binders[0].upper = i64::MAX;
+    domain.binders[0].step = i64::MAX;
+    let map = TensorOutputMap::dense_contiguous(0, &domain).unwrap();
+    assert_eq!(map.output_indices(&domain).unwrap(), vec![0, 1, 2]);
+}
+
+#[test]
+fn checked_tensor_wire_rejects_forged_matrix_pattern() {
+    use crate::{PatternDerivation, PatternProvenance, StructuralPattern};
+    let span = fixture_span();
+    let provenance = PatternProvenance::derived(PatternDerivation::ConservativeFull, span).unwrap();
+    let node = ComputeNode::LinSolve {
+        setup_ops: [2., 1., 1., 2., 3., 3.]
+            .into_iter()
+            .enumerate()
+            .map(|(dst, value)| LinearOp::Const {
+                dst: dst as u32,
+                value,
+            })
+            .collect(),
+        matrix_start: 0,
+        rhs_start: 4,
+        n: 2,
+        next_reg: 6,
+        matrix_pattern: StructuralPattern::full(2, 2, provenance).unwrap(),
+        metadata: TensorNodeMetadata::default(),
+        span,
+    };
+    let block = ComputeBlock { nodes: vec![node] };
+    let mut wire = serde_json::to_value(&block).unwrap();
+    let node_wire = &mut wire["nodes"][0]["LinSolve"];
+    assert!(node_wire.get("matrix_pattern").is_none());
+    // Even a well-formed local diagonal claim is not a construction input.
+    node_wire["matrix_pattern"] = serde_json::json!({"rows":2,"columns":2,"representation":"diagonal","provenance":{"derivation":"tensor_operand","span":span}});
+    assert!(serde_json::from_value::<ComputeBlock>(wire).is_err());
+}
+
+#[test]
+fn function_conditional_owner_wire_is_nonzero_and_canonical() {
+    use crate::FunctionConditionalOwnerId;
+    let id = FunctionConditionalOwnerId::checked(9_007_199_254_740_993).unwrap();
+    assert_eq!(serde_json::to_string(&id).unwrap(), "\"9007199254740993\"");
+    assert_eq!(
+        serde_json::from_str::<FunctionConditionalOwnerId>("\"9007199254740993\"").unwrap(),
+        id
+    );
+    for bad in ["0", "\"0\"", "1", "\"01\"", "\"18446744073709551616\""] {
+        assert!(
+            serde_json::from_str::<FunctionConditionalOwnerId>(bad).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn matrix_wire_derives_exact_zero_evidence_from_its_own_program() {
+    use crate::{PatternDerivation, PatternProvenance, StructuralPattern, StructuralPatternView};
+    let span = fixture_span();
+    let proof = PatternProvenance::derived(PatternDerivation::ConservativeFull, span).unwrap();
+    let setup = [2., 0., 0., 2., 3., 3.]
+        .into_iter()
+        .enumerate()
+        .map(|(dst, value)| LinearOp::Const {
+            dst: dst as u32,
+            value,
+        })
+        .collect::<Vec<_>>();
+    let make = |setup_ops| ComputeBlock {
+        nodes: vec![ComputeNode::LinSolve {
+            setup_ops,
+            matrix_start: 0,
+            rhs_start: 4,
+            n: 2,
+            next_reg: 6,
+            matrix_pattern: StructuralPattern::full(2, 2, proof).unwrap(),
+            metadata: TensorNodeMetadata::default(),
+            span,
+        }],
+    };
+    let block = make(setup.clone());
+    let wire = serde_json::to_value(&block).unwrap();
+    assert!(wire["nodes"][0]["LinSolve"].get("matrix_pattern").is_none());
+    let replay: ComputeBlock = serde_json::from_value(wire).unwrap();
+    let [ComputeNode::LinSolve { matrix_pattern, .. }] = replay.nodes.as_slice() else {
+        panic!("expected LinSolve")
+    };
+    assert!(matches!(
+        matrix_pattern.view(),
+        StructuralPatternView::Diagonal
+    ));
+    assert!(!matrix_pattern.contains(0, 1));
+    // A later nonconstant write invalidates the zero version of register 1.
+    let mut changed = setup;
+    changed.push(LinearOp::LoadY { dst: 1, index: 0 });
+    let replay: ComputeBlock =
+        serde_json::from_value(serde_json::to_value(make(changed)).unwrap()).unwrap();
+    let [ComputeNode::LinSolve { matrix_pattern, .. }] = replay.nodes.as_slice() else {
+        panic!("expected LinSolve")
+    };
+    assert!(matrix_pattern.contains(0, 1));
+    assert!(matches!(matrix_pattern.view(), StructuralPatternView::Full));
+}
+
+#[test]
+fn matrix_pattern_never_omits_nonzero_after_register_version_changes() {
+    use crate::{StructuralPattern, TensorInputKind};
+    let base = (0..4)
+        .map(|dst| LinearOp::Const { dst, value: 0.0 })
+        .collect::<Vec<_>>();
+    let possible = [
+        LinearOp::Const { dst: 0, value: 1.0 },
+        LinearOp::Const { dst: 1, value: 0.0 },
+        LinearOp::Move { dst: 2, src: 0 },
+        LinearOp::LoadY { dst: 1, index: 0 },
+        LinearOp::TensorLoad {
+            dst_start: 0,
+            input: TensorInputKind::Y,
+            input_start: 0,
+            count: 2,
+            seed_start: None,
+            lanes: 1,
+        },
+    ];
+    for first in &possible {
+        for second in &possible {
+            let ops = base
+                .iter()
+                .cloned()
+                .chain([first.clone(), second.clone()])
+                .collect::<Vec<_>>();
+            let pattern =
+                StructuralPattern::derive_matrix_operand(2, 2, 0, ops.iter(), fixture_span())
+                    .unwrap();
+            for y in [[-2.0, 3.0], [0., 0.], [1., -1.]] {
+                // Tiny independent register execution of the admitted fixture
+                // grammar: no structural dependency implementation is reused.
+                let mut regs = [0.; 4];
+                for op in &ops {
+                    match *op {
+                        LinearOp::Const { dst, value } => regs[dst as usize] = value,
+                        LinearOp::Move { dst, src } => regs[dst as usize] = regs[src as usize],
+                        LinearOp::LoadY { dst, index } => regs[dst as usize] = y[index],
+                        LinearOp::TensorLoad {
+                            dst_start,
+                            count,
+                            input_start,
+                            ..
+                        } => regs[dst_start as usize..dst_start as usize + count]
+                            .copy_from_slice(&y[input_start..input_start + count]),
+                        _ => unreachable!(),
+                    }
+                }
+                for (index, value) in regs.into_iter().enumerate() {
+                    assert!(
+                        pattern.contains((index / 2) as u32, (index % 2) as u32) || value == 0.0,
+                        "omitted nonzero {value} at {index}; {ops:?}"
+                    );
+                }
+            }
+        }
+    }
+}

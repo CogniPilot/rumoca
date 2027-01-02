@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Mapping;
 // One frame proposal. Expensive retrieval/registration runs only on capture.
 // Both branches remain proposals for the enclosing estimator's atomic commit.
-package RGBDCatalogFrame
+package RGBDCatalogFrame "Propose a map update for one image"
   import RGBDCatalogGraphCapture = Rumoca.SLAM.PoseGraph.RGBDCatalogGraphCapture;
   import RGBDCatalogMapping = Rumoca.SLAM.Mapping.RGBDCatalogMapping;
   import RGBDCatalogObservation = Rumoca.SLAM.Mapping.RGBDCatalogObservation;
@@ -117,4 +117,9 @@ package RGBDCatalogFrame
         nodePosition,nodeRotation,poseRevision);
     end if;
   end Advance;
+  annotation(Documentation(info="<html>
+<p><code>Advance</code> returns both the keyframe decision and a tentative mapping result.
+Only the capture branch runs retrieval and registration. Wait for the enclosing estimator to
+accept the update before retaining the new map.</p>
+</html>"));
 end RGBDCatalogFrame;

@@ -122,16 +122,14 @@ fn lower_compute_node_jvp(
             m,
             k,
             n,
-            lhs_pattern,
-            rhs_pattern,
             metadata,
             span,
+            ..
         } => lower_matmul_jvp_node(
             MatMulJvpInput {
                 lhs: (lhs_ops, *lhs_start),
                 rhs: (rhs_ops, *rhs_start),
                 shape: (*m, *k, *n),
-                patterns: (lhs_pattern, rhs_pattern),
                 metadata,
                 span: *span,
             },
@@ -142,7 +140,6 @@ fn lower_compute_node_jvp(
             matrix_start,
             rhs_start,
             n,
-            matrix_pattern,
             metadata,
             span,
             ..
@@ -151,7 +148,6 @@ fn lower_compute_node_jvp(
             matrix_start: *matrix_start,
             rhs_start: *rhs_start,
             n: *n,
-            matrix_pattern: matrix_pattern.clone(),
             metadata: metadata.clone(),
             span: *span,
             seed_mode,
@@ -320,10 +316,6 @@ struct MatMulJvpInput<'node> {
     lhs: (&'node [LinearOp], Reg),
     rhs: (&'node [LinearOp], Reg),
     shape: (usize, usize, usize),
-    patterns: (
-        &'node rumoca_ir_solve::StructuralPattern,
-        &'node rumoca_ir_solve::StructuralPattern,
-    ),
     metadata: &'node rumoca_ir_solve::TensorNodeMetadata,
     span: rumoca_core::Span,
 }
@@ -336,7 +328,6 @@ fn lower_matmul_jvp_node(
         lhs: (lhs_ops, lhs_start),
         rhs: (rhs_ops, rhs_start),
         shape: (m, k, n),
-        patterns: (lhs_pattern, rhs_pattern),
         metadata,
         span,
     } = input;
@@ -348,41 +339,49 @@ fn lower_matmul_jvp_node(
 
     let (mut lhs_builder, lhs) =
         lower_tensor_operand(lhs_ops, lhs_start, lhs_len, 0, span, seed_mode)?;
-    let (jvp_lhs_start, jvp_k, jvp_lhs_pattern) = if lhs_depends_on_seed && rhs_depends_on_seed {
+    let (jvp_lhs_start, jvp_k) = if lhs_depends_on_seed && rhs_depends_on_seed {
         let regs = block_product_lhs_regs(&lhs, m, k, span)?;
         let block_k = checked_ad_product(2, k, span, "MatMul JVP block inner dimension")?;
-        (
-            lhs_builder.pack_registers(&regs)?,
-            block_k,
-            full_tensor_pattern(m, block_k, span)?,
-        )
+        (lhs_builder.pack_registers(&regs)?, block_k)
     } else {
         let regs = if lhs_depends_on_seed {
             dual_regs(&lhs, DualPart::Tangent, "MatMul JVP lhs tangent", span)?
         } else {
             dual_regs(&lhs, DualPart::Primal, "MatMul JVP lhs primal", span)?
         };
-        (lhs_builder.pack_registers(&regs)?, k, lhs_pattern.clone())
+        (lhs_builder.pack_registers(&regs)?, k)
     };
 
     let rhs_next_reg = lhs_builder.next_reg;
     let (mut rhs_builder, rhs) =
         lower_tensor_operand(rhs_ops, rhs_start, rhs_len, rhs_next_reg, span, seed_mode)?;
-    let (jvp_rhs_start, jvp_rhs_pattern) = if lhs_depends_on_seed && rhs_depends_on_seed {
+    let jvp_rhs_start = if lhs_depends_on_seed && rhs_depends_on_seed {
         let regs = block_product_rhs_regs(&rhs, span)?;
-        (
-            rhs_builder.pack_registers(&regs)?,
-            full_tensor_pattern(jvp_k, n, span)?,
-        )
+        rhs_builder.pack_registers(&regs)?
     } else {
         let regs = if rhs_depends_on_seed || !lhs_depends_on_seed {
             dual_regs(&rhs, DualPart::Tangent, "MatMul JVP rhs tangent", span)?
         } else {
             dual_regs(&rhs, DualPart::Primal, "MatMul JVP rhs primal", span)?
         };
-        (rhs_builder.pack_registers(&regs)?, rhs_pattern.clone())
+        rhs_builder.pack_registers(&regs)?
     };
 
+    // Tangent and primal packs are different register owners. Reissue their
+    // omitted-cell facts from the actual transformed setup, never transfer a
+    // primal pattern to the independently lowered tangent program.
+    let derive = |rows, cols, start| {
+        rumoca_ir_solve::StructuralPattern::derive_matrix_operand(
+            rows,
+            cols,
+            start,
+            lhs_builder.ops.iter().chain(rhs_builder.ops.iter()),
+            span,
+        )
+        .map_err(|error| ad_contract_violation(error.to_string(), span))
+    };
+    let jvp_lhs_pattern = derive(m, jvp_k, jvp_lhs_start)?;
+    let jvp_rhs_pattern = derive(jvp_k, n, jvp_rhs_start)?;
     Ok(ComputeNode::MatMul {
         lhs_ops: lhs_builder.ops,
         lhs_start: jvp_lhs_start,
@@ -396,20 +395,6 @@ fn lower_matmul_jvp_node(
         metadata: metadata.clone(),
         span,
     })
-}
-
-fn full_tensor_pattern(
-    rows: usize,
-    columns: usize,
-    span: rumoca_core::Span,
-) -> Result<rumoca_ir_solve::StructuralPattern, SolveDerivationError> {
-    let provenance = rumoca_ir_solve::PatternProvenance::derived(
-        rumoca_ir_solve::PatternDerivation::DependencyPropagation,
-        span,
-    )
-    .map_err(|error| ad_contract_violation(error.to_string(), span))?;
-    rumoca_ir_solve::StructuralPattern::full(rows, columns, provenance)
-        .map_err(|error| ad_contract_violation(error.to_string(), span))
 }
 
 fn lower_tensor_operand<'seed>(
@@ -532,7 +517,6 @@ struct LinSolveJvpInput<'ops> {
     matrix_start: Reg,
     rhs_start: Reg,
     n: usize,
-    matrix_pattern: rumoca_ir_solve::StructuralPattern,
     metadata: rumoca_ir_solve::TensorNodeMetadata,
     span: rumoca_core::Span,
     seed_mode: SeedMode<'ops>,
@@ -546,7 +530,6 @@ fn lower_linsolve_jvp_node(
         matrix_start,
         rhs_start,
         n,
-        matrix_pattern,
         metadata,
         span,
         seed_mode,
@@ -609,6 +592,14 @@ fn lower_linsolve_jvp_node(
     let tangent_rhs_start = builder.pack_registers(&tangent_rhs)?;
     let next_reg = builder.next_reg;
 
+    let matrix_pattern = rumoca_ir_solve::StructuralPattern::derive_matrix_operand(
+        n,
+        n,
+        matrix_re_start,
+        builder.ops.iter(),
+        span,
+    )
+    .map_err(|error| ad_contract_violation(error.to_string(), span))?;
     Ok(ComputeNode::LinSolve {
         setup_ops: builder.ops,
         matrix_start: matrix_re_start,

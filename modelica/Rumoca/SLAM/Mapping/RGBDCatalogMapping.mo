@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Mapping;
 // Mapping consumes an admitted visual/catalog/graph proposal. Publication is
 // still local until estimator/reference and any graph correction also accept.
-package RGBDCatalogMapping
+package RGBDCatalogMapping "Integrate a proposed keyframe into a landmark map"
   import RGBDCatalogGraphCapture = Rumoca.SLAM.PoseGraph.RGBDCatalogGraphCapture;
   import RGBDGraphMeasurements = Rumoca.SLAM.PoseGraph.RGBDGraphMeasurements;
   import RGBDKeyframeRetrieval = Rumoca.SLAM.LoopClosure.RGBDKeyframeRetrieval;
@@ -217,4 +217,9 @@ package RGBDCatalogMapping
       end if;
     end if;
   end Capture;
+  annotation(Documentation(info="<html>
+<p>Give <code>Capture</code> the previous catalog and graph that produced the visual proposal.
+The map frame counter advances with accepted map observations, so it can differ from the
+camera epoch.</p>
+</html>"));
 end RGBDCatalogMapping;

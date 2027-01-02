@@ -16,4 +16,10 @@ package MocapExternalOdometryErrorState
   type MeasurementCovariance = Real[6, 6];
   type CrossCovariance = Real[12, 6];
   type Gain = Real[12, 6];
+  annotation(Documentation(info="<html>
+<p>Call <a href=\"modelica://Rumoca.Estimation.MocapExternalOdometryErrorState.step\">step</a>
+once per prediction interval. The nominal attitude is a quaternion, but its error has three
+coordinates. The 12 by 12 covariance orders the errors as attitude, velocity, position and
+angular velocity.</p>
+</html>"));
 end MocapExternalOdometryErrorState;

@@ -406,7 +406,7 @@ fn cli_parses_sim_bench_command() {
                     Some("examples/interactive/quadrotor/rumoca-scenario.acro.toml")
                 );
                 assert_eq!(bench.iterations, 3);
-                assert_eq!(bench.solver, Some(sim_bench::BenchSolverMode::Bdf));
+                assert_eq!(bench.solver, Some(SimulateSolverMode::Bdf));
             }
             other => panic!("expected sim bench, got {other:?}"),
         },
@@ -877,6 +877,28 @@ fn the_solver_flag_offers_exactly_the_solvers_the_tree_runs() {
         flag_values, authority,
         "--solver values and rumoca_core::SOLVER_NAMES must name the same solvers"
     );
+
+    let cli = Cli::command();
+    let sim = cli.find_subcommand("sim").unwrap();
+    let bench = sim.find_subcommand("bench").unwrap();
+    for command in [sim, bench] {
+        let solver = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == "solver")
+            .unwrap();
+        let mut names: Vec<_> = solver
+            .get_possible_values()
+            .into_iter()
+            .map(|v| v.get_name().to_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            authority,
+            "solver choices for {}",
+            command.get_name()
+        );
+    }
 
     // And each flag value round-trips through the authority unchanged.
     for mode in SimulateSolverMode::value_variants() {

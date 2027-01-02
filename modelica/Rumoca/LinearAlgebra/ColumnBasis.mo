@@ -381,4 +381,11 @@ public
       end if;
     end if;
   end independent;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.LinearAlgebra.ColumnBasis.independent\">independent</a>
+to select columns when some coordinates have priority. Selection considers error
+limits as well as the size of each remaining direction.
+<a href=\"modelica://Rumoca.LinearAlgebra.ColumnBasis.freeColumns\">freeColumns</a>
+identifies the columns left out of the chosen prefix.</p>
+</html>"));
 end ColumnBasis;

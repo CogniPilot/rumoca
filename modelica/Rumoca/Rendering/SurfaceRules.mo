@@ -41,4 +41,8 @@ package SurfaceRules "Bind names in imported scenery to surface and camera roles
     coated=noEvent(if ground>0 or detail>2 then 1 else 0);
     treeMotion=bark+2*leaves;
   end Selection;
+  annotation(Documentation(info="<html>
+<p><code>Match</code> defaults to mesh names with case-insensitive matching. Select material
+names explicitly when a surface role comes from the material shared by several meshes.</p>
+</html>"));
 end SurfaceRules;

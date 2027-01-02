@@ -733,6 +733,32 @@ fn loop_bounds_must_be_static() {
 }
 
 #[test]
+fn zero_step_and_constant_out_of_bounds_fail_at_checked_construction() {
+    let mut block = minimal();
+    block.protected.push(protected_entity(
+        ProtectedKind::State,
+        arr_decl("arr", &[2]),
+    ));
+    block.do_step.statements = vec![
+        Spanned::dummy(Statement::for_loop(ForLoop::new(
+            Some(n("i")),
+            int(1),
+            Some(Expression::binary(BinaryOp::Sub, int(2), int(2))),
+            int(3),
+            vec![],
+        ))),
+        assign(
+            state_at(
+                "arr",
+                vec![Expression::binary(BinaryOp::Add, int(1), int(2))],
+            ),
+            r(0.0),
+        ),
+    ];
+    expect_codes(&block, &["EG022", "EG040"]);
+}
+
+#[test]
 fn subscript_arity_must_match_declared_dimensions() {
     let mut block = minimal();
     block.protected.push(protected_entity(

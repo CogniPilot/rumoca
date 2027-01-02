@@ -76,6 +76,11 @@ batch simulation, the results panel opens inside VS Code.
 | Open Rumoca Dev Guide | The contributor book |
 | Toggle / Expand All / Collapse All Annotation Expansion | Control inline annotation rendering |
 
+For a small batch example, open
+`examples/simulation/rumoca-scenario.sympy_decay.toml` in the repository
+and run **Run Current Rumoca Scenario**. In the results panel look for
+`x` decreasing from 1 to about 0.00674 over 10 s.
+
 ## Diagnostics
 
 Compiler and simulation diagnostics are reported to the Problems panel when
@@ -94,6 +99,5 @@ now visible as a squiggle while you edit.
 ## Documentation Access
 
 The user guide and the contributor guide are available directly from the
-command palette (**Open Rumoca User Guide** / **Open Rumoca Dev Guide
-Guide**), so you do not need to hunt for URLs. The same live-example pages
-work in any browser.
+command palette (**Open Rumoca User Guide** / **Open Rumoca Dev Guide**).
+Open a guide in a browser with WebAssembly enabled to run its live examples.

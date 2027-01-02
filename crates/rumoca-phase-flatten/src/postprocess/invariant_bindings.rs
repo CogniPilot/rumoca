@@ -2,6 +2,7 @@
 
 mod initial_algorithms;
 mod initial_arrays;
+mod power_domain;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -28,6 +29,7 @@ pub(crate) fn fold_invariant_bindings(
     for variable in flat.variables.values() {
         evaluator.value(variable.instance_id, BindingUse::Definition);
     }
+    power_domain::validate(&mut evaluator)?;
     let initial = flat
         .initial_equations
         .iter()
@@ -103,8 +105,7 @@ struct FixedAssertion {
 }
 
 /// Translation reads may run only in bindings. A model algorithm or an
-/// assertion can use the already proven String values in a relation, without
-/// executing calls.
+/// assertion can use proven Strings and closed pure calls without file access.
 enum StringScope<'e, 'flat> {
     Binding(&'e mut BindingEvaluator<'flat>),
     Model(&'e BindingEvaluator<'flat>),
@@ -164,6 +165,35 @@ impl ExpressionRewriter for FixedStringOperations<'_, '_> {
 struct CachedStrings<'e, 'flat>(&'e BindingEvaluator<'flat>);
 
 impl ExpressionRewriter for CachedStrings<'_, '_> {
+    // Model relations can compare a pure String result. Use the exact
+    // function occurrence and interpreter with no translation file access.
+    // Preserve live inputs, unsupported calls and all undecided effects.
+    fn rewrite_expression(&mut self, expr: &Expression) -> Expression {
+        let closed = self.walk_expression(expr);
+        if let Expression::FunctionCall {
+            name,
+            args,
+            span,
+            is_constructor: false,
+        } = &closed
+            && args
+                .iter()
+                .all(|arg| matches!(arg, Expression::Literal { .. }))
+            && let Some(function) = self.0.functions.resolved_function(name)
+            && function.body_is_pure()
+            && let Some(output) = function.outputs.first()
+            && output.dimensions().is_empty()
+            && output.effective_type.canonical_type() == self.0.flat.predefined_types.string
+            && let Some(Value::String(text)) = self.0.functions.pure_value(&closed)
+        {
+            return Expression::Literal {
+                value: Literal::String(text),
+                span: *span,
+            };
+        }
+        closed
+    }
+
     fn rewrite_var_ref_expression(
         &mut self,
         name: &Reference,
@@ -304,7 +334,18 @@ impl<'a> BindingEvaluator<'a> {
             }
             return None;
         };
-        let value = eval_expr(&closed, &self.functions).ok()?;
+        let mut value = eval_expr(&closed, &self.functions).ok()?;
+        // An Integer literal bound to a Real constant is promoted at the
+        // declaration boundary. Its uses must retain that Real type.
+        if let Value::Integer(n) = value
+            && self
+                .flat
+                .effective_types
+                .get(&variable.type_id)
+                .is_some_and(|ty| ty.canonical_type() == self.flat.predefined_types.real)
+        {
+            value = Value::Real(n as f64);
+        }
         if !specialize {
             return Some(value);
         }
@@ -361,7 +402,7 @@ impl<'a> BindingEvaluator<'a> {
     /// owns no String storage, so a relation left in a condition cannot be
     /// evaluated there, whatever guards it (MLS §8.3.7).
     fn assertion_relations(&self, assertions: &[flat::AssertEquation]) -> Vec<FixedAssertion> {
-        if assertions.is_empty() || !self.has_string_value() {
+        if assertions.is_empty() {
             return Vec::new();
         }
         assertions
@@ -412,12 +453,6 @@ impl<'a> BindingEvaluator<'a> {
             }
         }
         closed
-    }
-
-    fn has_string_value(&self) -> bool {
-        self.values
-            .values()
-            .any(|value| matches!(value, Some(Value::String(_))))
     }
 
     fn exact_variable(&self, name: &Reference) -> Option<InstanceId> {
@@ -559,6 +594,19 @@ impl ExpressionVisitor for StringReads<'_, '_> {
             {
                 self.found = true;
             }
+            Expression::FunctionCall { name, .. }
+                if self
+                    .evaluator
+                    .functions
+                    .resolved_function(name)
+                    .and_then(|function| function.outputs.first())
+                    .is_some_and(|output| {
+                        output.effective_type.canonical_type()
+                            == self.evaluator.flat.predefined_types.string
+                    }) =>
+            {
+                self.found = true;
+            }
             Expression::BuiltinCall {
                 function: BuiltinFunction::Size | BuiltinFunction::Ndims,
                 ..
@@ -653,13 +701,20 @@ impl<'a> FunctionInventory<'a> {
     }
 
     fn pure_value(&self, expression: &Expression) -> Option<Value> {
+        self.eval_pure(expression).ok()
+    }
+
+    fn eval_pure(
+        &self,
+        expression: &Expression,
+    ) -> Result<Value, rumoca_eval_flat::constant::EvalError> {
         let translation = self.translation.without_files();
         let inventory = FunctionInventory {
             flat: self.flat,
             translation: &translation,
             closed_calls: Cow::Borrowed(&self.closed_calls),
         };
-        eval_expr(expression, &inventory).ok()
+        eval_expr(expression, &inventory)
     }
 
     fn binding(&self, value: &Value, span: Span, scalar: bool) -> Option<Expression> {

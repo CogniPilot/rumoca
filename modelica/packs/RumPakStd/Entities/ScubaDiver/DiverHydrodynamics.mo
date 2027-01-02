@@ -80,4 +80,9 @@ package DiverHydrodynamics "Distributed water loads on the fitted diver"
       result[13:15] := rotation*(moment-cross(centroid,lift*up));
     end if;
   end linkWrench;
+  annotation(Documentation(info="<html>
+<p>Supply site centres in metres, velocities in m/s and angular velocities in rad/s in east,
+north and up coordinates. <code>linkWrench</code> takes moments about the site centre, so
+shift them to a common point before summing across links.</p>
+</html>"));
 end DiverHydrodynamics;

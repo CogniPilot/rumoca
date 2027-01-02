@@ -34,4 +34,11 @@ package LU2 "Partial pivoting for repeated solves of a two by two system"
     x[2] := (last - F[3] * first) / F[4];
     x[1] := (first - F[2] * x[2]) / F[1];
   end solve;
+  annotation(Documentation(info="<html>
+<p>For several right-hand sides with one 2 by 2 matrix, call
+<a href=\"modelica://Rumoca.LinearAlgebra.LU2.factor\">factor</a> once and check
+<a href=\"modelica://Rumoca.LinearAlgebra.LU2.nonsingular\">nonsingular</a> before
+calling <a href=\"modelica://Rumoca.LinearAlgebra.LU2.solve\">solve</a>. Keep all five
+entries of the factor, including the final row exchange flag.</p>
+</html>"));
 end LU2;

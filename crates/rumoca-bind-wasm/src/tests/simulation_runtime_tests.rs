@@ -411,10 +411,6 @@ fn test_simulate_model_wrapper_returns_time_series_payload() {
 
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
 #[test]
-// SPEC_0021: Exception - native kernel schedule exposure is validated through
-// the full wasm preparation payload in one regression.
-// SPEC_0021: Exception - cohesive exhaustive flow stays contiguous so ordering remains auditable.
-#[allow(clippy::too_many_lines)]
 fn test_prepare_gpu_simulation_exposes_native_kernel_schedules() {
     let _guard = session_test_guard();
     clear_source_root_cache().expect("clear source-root cache");
@@ -433,10 +429,7 @@ fn test_prepare_gpu_simulation_exposes_native_kernel_schedules() {
         .expect("prepare_gpu_simulation should render wgsl-ode payload");
     let payload: serde_json::Value =
         serde_json::from_str(&json).expect("GPU preparation payload should be valid JSON");
-    let wgsl = payload
-        .get("wgsl")
-        .and_then(serde_json::Value::as_str)
-        .expect("GPU payload should include WGSL source");
+    let wgsl = checked_schedule_source(&payload);
     let derivative_kernels = payload
         .pointer("/layout/kernels")
         .and_then(serde_json::Value::as_array)
@@ -448,25 +441,6 @@ fn test_prepare_gpu_simulation_exposes_native_kernel_schedules() {
     assert!(
         wgsl.contains("fn derivative_rhs_map0"),
         "GPU payload should preserve the derivative Map family: {payload:?}"
-    );
-    let workgroup_size = payload
-        .pointer("/layout/workgroup_size")
-        .and_then(serde_json::Value::as_u64)
-        .expect("GPU layout should expose workgroup_size");
-    let chunk_size = payload
-        .pointer("/layout/chunk_size")
-        .and_then(serde_json::Value::as_u64)
-        .expect("GPU layout should expose chunk_size");
-    assert_eq!(
-        wgsl.matches(&format!("// workgroup_size={workgroup_size}"))
-            .count(),
-        1,
-        "GPU WGSL inventory should report the derivative workgroup size"
-    );
-    assert_eq!(
-        wgsl.matches(&format!("// chunk_size={chunk_size}")).count(),
-        1,
-        "GPU WGSL inventory should report the derivative scalar chunk size"
     );
     assert_eq!(
         payload.get("n_states").and_then(serde_json::Value::as_u64),
@@ -793,6 +767,7 @@ fn test_prepare_gpu_simulation_exposes_scalar_chunk_output_indices() {
         .expect("prepare_gpu_simulation should render scalar chunk payload");
     let payload: serde_json::Value =
         serde_json::from_str(&json).expect("GPU preparation payload should be valid JSON");
+    assert!(checked_schedule_source(&payload).contains("fn derivative_rhs_chunk0"));
     let derivative_kernels = payload
         .pointer("/layout/kernels")
         .and_then(serde_json::Value::as_array)
@@ -819,6 +794,42 @@ fn test_prepare_gpu_simulation_exposes_scalar_chunk_output_indices() {
     );
 
     clear_source_root_cache().expect("clear source-root cache");
+}
+
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
+fn checked_schedule_source(payload: &serde_json::Value) -> &str {
+    let wgsl = payload
+        .get("wgsl")
+        .and_then(serde_json::Value::as_str)
+        .expect("GPU payload should include WGSL source");
+    for name in ["workgroup_size", "chunk_size"] {
+        let size = payload["layout"][name]
+            .as_u64()
+            .unwrap_or_else(|| panic!("GPU layout should expose {name}"));
+        assert!(
+            has_unique_schedule_setting(wgsl, name, size),
+            "expected exactly one WGSL inventory entry for {name}={size}"
+        );
+    }
+    wgsl
+}
+
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
+fn has_unique_schedule_setting(wgsl: &str, name: &str, size: u64) -> bool {
+    let prefix = format!("// {name}=");
+    let expected = format!("{prefix}{size}");
+    wgsl.matches(&prefix).count() == 1 && wgsl.lines().any(|line| line.trim() == expected)
+}
+
+#[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]
+#[test]
+fn wgsl_schedule_inventory_requires_exact_unique_values() {
+    let matches = |source| has_unique_schedule_setting(source, "chunk_size", 6);
+    assert!(matches("// workgroup_size=64\n// chunk_size=6\n"));
+    assert!(!matches("// chunk_size=64"));
+    assert!(!matches("// chunk_size=6\n// chunk_size=7"));
+    assert!(!matches("// chunk_size=6\n// chunk_size=6"));
+    assert!(!matches("// workgroup_size=6"));
 }
 
 #[cfg(any(feature = "sim-wasm", feature = "sim-bdf", feature = "sim-rk45"))]

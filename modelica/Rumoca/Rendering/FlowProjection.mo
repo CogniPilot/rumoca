@@ -59,4 +59,9 @@ package FlowProjection "Position and illuminate body-fixed flows and world-fixed
     y=key.z;
     z=-key.y;
   end FlowLight;
+  annotation(Documentation(info="<html>
+<p><code>Visibility</code> suppresses emission strengths at or below 0.001. Compare the same
+input power in both renderers before adjusting volume size or lighting to explain a missing
+plume.</p>
+</html>"));
 end FlowProjection;

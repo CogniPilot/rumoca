@@ -127,4 +127,9 @@ package Presentation "Camera clearance and water effects for the articulated ani
     u=column/(columns-1);
     v=row/(rows-1);
   end CurtainUV;
+  annotation(Documentation(info="<html>
+<p><code>CameraBand</code> assigns whole triangles in the rest mesh to clearance regions. Keep
+those assignments with the same mesh when the animal bends so that all three vertices of a
+face use the same region.</p>
+</html>"));
 end Presentation;

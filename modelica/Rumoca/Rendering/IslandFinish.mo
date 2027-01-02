@@ -146,4 +146,8 @@ package IslandFinish "Harbor reef, shoreline vegetation, torch flame and wreck s
     normalY=noEvent(if dust>0 then relief.normalY else ny);
     normalZ=noEvent(if dust>0 then relief.normalZ else nz);
   end ReefWreckSlope;
+  annotation(Documentation(info="<html>
+<p><code>ReefColony</code> uses coordinates local to each branch. Pass those coordinates to
+the cup pattern so that the fine detail follows the branch as its orientation changes.</p>
+</html>"));
 end IslandFinish;

@@ -1,18 +1,17 @@
 # Scenario Files (rumoca-scenario.toml)
 
-Rumoca scenarios are plain TOML files and the preferred way to run
-repeatable simulation and code generation jobs. They follow a filename
-convention — `rumoca-scenario.toml` for the default scenario and `rumoca-scenario.<profile>.toml`
-for named profiles (such as `rumoca-scenario.f16.toml` or `rumoca-scenario.bench.toml`) — and live
-next to the model they operate on. The filename is the editor/discovery
-hook; the required `[rumoca]` marker section is the authoritative
-declaration.
-
-Each scenario describes **one runnable thing**. That keeps VS Code, the CLI,
-and the playground aligned: the play button runs the active scenario instead
-of guessing from a `.mo` file.
+A scenario records the class, source paths and settings for one simulation
+or code generation job. Use `rumoca-scenario.toml` or a named profile such
+as `rumoca-scenario.bench.toml` so tools can discover it. The `[rumoca]`
+table identifies the task.
 
 ## Getting Started
+
+Run the commands below one at a time in a fresh directory. The first
+command **overwrites** the named file with a template. Before running the
+others, replace its contents with the minimal example below and set the
+path to your model. The check validates the configuration. It can pass
+even when a referenced model is absent.
 
 ```bash
 rumoca sim init > rumoca-scenario.toml    # commented starter template
@@ -21,6 +20,12 @@ rumoca sim -c rumoca-scenario.toml        # run
 ```
 
 ## A Minimal Batch Scenario
+
+Use the [quick start model](../getting-started/quickstart.md). Save it as
+`models/Ball.mo` and this scenario as `runs/rumoca-scenario.toml` under
+the same parent directory. Run the last two commands above from `runs/`.
+If you keep both files together, change the file entry to `file = "Ball.mo"`.
+Look for `Ball_results.html` with height and velocity plotted against time.
 
 ```toml
 [rumoca]
@@ -63,15 +68,15 @@ file = "MyVehicle.mo"   # relative to this scenario
 name = "MyVehicle"      # top-level class to compile
 ```
 
-Use the top-level `source_roots` key for package dependencies needed by this
-scenario:
+For libraries, put `source_roots` **before the first table** in the
+file. Placing it below `[model]` would make it part of that table.
 
 ```toml
 source_roots = ["../modelica_libraries"]
 ```
 
-Workspace-wide library paths (MSL, CMM) belong in editor settings, not in
-every scenario; scenario `source_roots` are for paths specific to this run.
+Check that a colleague can resolve the [library paths](../language/libraries.md)
+from the scenario directory without relying on your editor settings.
 
 ### `[sim]`
 
@@ -81,12 +86,13 @@ dt = 0.01          # simulation timestep [s]
 t_end = 10.0       # batch/results-panel output horizon
 atol = 1e-6        # optional absolute solver tolerance
 rtol = 1e-6        # optional relative solver tolerance
-solver = "auto"    # auto | bdf | rk-like
+solver = "auto"    # auto | bdf | rk-like | velimplicit | fixed-step
 output = "results.html"
 mode = "realtime"  # optional pacing, see below
 ```
 
-`mode` selects schedule pacing:
+For a batch report, `dt` requests output spacing in seconds. Set tolerances
+separately. In a scheduled session, `mode` selects pacing.
 
 | Mode | Behavior |
 |---|---|
@@ -215,6 +221,7 @@ reference:
 
 ## Validation
 
-`rumoca sim check -c <file>` validates structure and paths without running.
-The VS Code extension surfaces the same validation when editing scenario
-files.
+Use `rumoca sim check -c rumoca-scenario.toml` after each edit.
+Then run the scenario to confirm the model resolves, the configuration
+can start and the report contains the requested variables. A successful
+configuration check alone cannot establish these results.

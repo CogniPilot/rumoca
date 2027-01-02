@@ -11,19 +11,80 @@
 [![npm](https://img.shields.io/npm/v/@cognipilot/rumoca)](https://www.npmjs.com/package/@cognipilot/rumoca)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**Rumoca is a Modelica compiler for scientific computing.** It turns a Modelica package into a symbolic system of equations you can inspect, simulate, differentiate, or export as code. For instance, you could use the same equations to simulate a robot’s motion in Rust and optimize its trajectory in JAX.
-
-This **monorepo** brings the Rust compiler and the Rumoca Modelica Library of reusable components, systems, and worlds together in one Git repository.
+**Rumoca is a Modelica compiler for scientific computing.** Write equations once,
+inspect the system the compiler builds, and simulate it. For supported models
+you can also compute derivatives and export functions to tools such as JAX
+or CasADi. This repository contains the Rust compiler and the
+[Rumoca Modelica Library](modelica/README.md).
 
 **[User Guide](https://cognipilot.github.io/rumoca/user-guide/)** · **[Benchmarks](examples/benchmarks/README.md)** · **[Developer Guide](https://cognipilot.github.io/rumoca/dev-guide/)** · **[Try the Playground in your browser](https://cognipilot.github.io/rumoca/)** (no installation required)
 
+## Quick start
+
+Install the `rumoca` CLI from [GitHub Releases](https://github.com/CogniPilot/rumoca/releases)
+using the [installation guide](docs/user-guide/src/getting-started/installation.md).
+Check `rumoca --version` and start in an empty directory. This example needs
+only the CLI. Save the following as `Decay.mo`.
+
+```modelica
+model Decay
+  parameter Real k(unit="1/s") = 0.5;
+  Real x(start=1, fixed=true) "Fraction remaining";
+equation
+  der(x) = -k*x;
+end Decay;
+```
+
+`der(x)` is the rate of change of `x` with time. The loss rate is
+proportional to the amount left. The same equation models the fraction of
+a reactant left in a first-order reaction or, for an object cooling in a room at
+constant temperature, the fraction of its initial temperature difference
+from the room.
+
+```sh
+rumoca compile Decay.mo --emit dae-mo
+rumoca sim Decay.mo --t-end 2 --dt 1 -o decay.csv
+```
+
+The first command prints the equations. The second writes `time,x` to
+`decay.csv` at one-second intervals. For this model, `x(t) = exp(-k*t)`.
+Expect about **0.607** at one second and **0.368** at two seconds.
+Omit `-o decay.csv` to get a `Decay_results.html` report.
+
+### From a simulation to a gradient
+
+For gradient-based fitting, ask how each prediction changes when you vary
+`k`. Use the same file for all three commands.
+
+```sh
+rumoca compile Decay.mo --inspect jacobian
+rumoca sim Decay.mo --t-end 2 --dt 1 --inspect trajectory-sensitivity --wrt k -o sensitivity.csv
+rumoca compile Decay.mo --target jax-ode --output generated
+```
+
+The Jacobian shows the local derivative of the **rate** with respect to
+`k`, which is `-x` or `-1` initially. The CSV column `d(x)/d(k)` measures
+the effect on the **solution** over time. It starts at zero because the
+initial fraction is fixed. At two seconds it is about −0.736 seconds,
+as predicted by `-t*x(t)`.
+
+The last command writes `generated/Decay_jax_ode.py` and
+`generated/Decay_jax_abi.json`. The JSON file describes how to call the
+generated function. This example uses `array-v1`. Running the Python module
+requires JAX. It evaluates the rate, leaving time integration to your code.
+See the [Python API](docs/user-guide/src/tools/python.md) and
+[code generation targets](docs/user-guide/src/codegen/targets.md) for supported
+equations and calling conventions.
+
 ## Why Rumoca Exists
 
-Decades of engineering work are available in the Modelica Standard Library and other packages. Rumoca resolves the components and connections in a package so you can take its equations into the tools you already use. CasADi and JAX expose derivatives for optimization. CUDA kernels can evaluate candidate trajectories in parallel. Other targets generate allocation-free Rust for fixed-step simulation and experimental WebGPU kernels for the browser. [Code generation targets](docs/user-guide/src/codegen/targets.md)
+Modelica lets you connect reusable components and write the physical
+relationships between their variables. Rumoca resolves these connections
+into equations. You can inspect the equations before choosing a numerical
+method or a deployment target. [Language support](docs/user-guide/src/language/support-status.md)
+and target capabilities both matter when moving a model between tools.
 
 **Deploy a controller to a robot with eFMI.** Rumoca can export a fixed-sample discrete Modelica controller as an eFMI package containing the algorithm and its generated C99 source. You compile that C directly into the robot’s firmware. For example, a motor controller can read an encoder, call the generated step function once per control tick, and send the resulting command to the motor drive. [Try the eFMI export](https://cognipilot.github.io/rumoca/user-guide/codegen/galec-efmi.html) · [eFMI standard](https://efmi-standard.org/)
-
-Think of the compiler as a cookbook for the age of AI. A numerical method contributed by one domain can help another wherever their equations share structure. For example, a compiler that recognizes which matrix entries are always zero can skip those calculations in both a fluid model and a controller.
 
 **[Reproduce the benchmarks](examples/benchmarks/README.md)** · [GPU robot training with MuJoCo Warp and NablaEngine](examples/benchmarks/README.md#gpu-robot-training) · [Neural networks, CFD and collision dynamics](examples/benchmarks/README.md#recorded-comparisons)
 
@@ -44,34 +105,38 @@ Ocean Web brings several of these models into one harbor. [Ocean Web source](htt
 
 Today, developers select a compilation target explicitly. Our goal is to let a robotics team specify its Modelica model and the hardware on board. For a robot with four CPU cores, a GPU, and a neural network accelerator, Rumoca could then choose where perception, estimation, and control run, accounting for the cost of moving data and the deadlines of the control loop.
 
-## Quick start
+### Try an event from the repository
 
-Install the CLI from [GitHub Releases](https://github.com/CogniPilot/rumoca/releases) or follow the [installation guide](https://cognipilot.github.io/rumoca/user-guide/getting-started/installation.html). From the repository root, inspect the bouncing ball’s continuous equations, then simulate it long enough to see the first bounce.
+From the repository root, run the [bouncing ball](examples/models/Ball.mo).
+With SI units, it starts 10 m above the ground with an upward velocity of
+1 m/s. At each impact the velocity reverses and retains 80% of its magnitude.
 
 ```sh
-rumoca compile examples/models/Ball.mo --model Ball --emit dae-mo
+rumoca compile examples/models/Ball.mo --model Ball --emit dae-json -o Ball.json
 rumoca sim examples/models/Ball.mo --model Ball --t-end 3
 ```
 
-Open `Ball_results.html` to see the height and velocity over time. To run from source, use the pinned Rust toolchain or enter the development shell with `nix develop`. [Toolchain](rust-toolchain.toml)
-
-```sh
-cargo run -p rumoca --release -- sim examples/models/Ball.mo --model Ball --t-end 3
-```
+Inspect the event equations in `Ball.json`. The Modelica text target
+used for decay does not support events. Open `Ball_results.html` and look
+for `v` to jump from negative to positive near 1.53 s. To build the CLI locally, see [contributor setup](CONTRIBUTING.md#setup).
 
 ## Rumoca Modelica Library
 
-We publish a growing collection of reusable models as the **Rumoca Modelica Library**. Its 24 top-level packages cover domains from fluid dynamics to machine learning and share tools for tasks such as meshing and optimization. The Ocean world, for example, supplies the wind and moving landing deck for the RDD2 drone.
+The [package guide](modelica/Rumoca/README.md#packages) lists all 39 top-level
+packages under `Rumoca` in the checkout, including `Tests`. The
+[Standard Pack](modelica/packs/RumPakStd/README.md) and
+[Cities Pack](modelica/packs/RumPakCities/README.md) are separate libraries
+for entities and worlds. They sit alongside `Rumoca` after assembly.
 
-| Area | Packages under `Rumoca` |
+Start with a question and follow the links to the Modelica definitions.
+
+| Question | Packages to explore |
 | --- | --- |
-| Mathematics | `LieGroups`, `LinearAlgebra`, `MathUtilities`, `Optimization`, `Polynomials` |
-| Physics and mechanics | `CFD`, `Collision`, `GeneralRelativity`, `Marine`, `Meshing`, `MultiBodyLie`, `RigidBody` |
-| Control and navigation | `Avionics`, `Control`, `Estimation`, `Geodesy`, `Planning`, `SLAM` |
-| Learning and perception | `NeuralNetworks`, `Vision` |
-| Simulation and testing | `Simulation`, `Systems`, `Worlds`, `Tests` |
+| How do I solve a linear system or transform a signal? | [LinearAlgebra](modelica/Rumoca/LinearAlgebra/), [FFT](modelica/Rumoca/FFT/) |
+| How can I represent a physical system? | [CFD](modelica/Rumoca/CFD/), [FEA](modelica/Rumoca/FEA/), [RigidBody](modelica/Rumoca/RigidBody/) |
+| How do I couple physics and learning? | [NeuralNetworks](modelica/Rumoca/NeuralNetworks/), [Optimization](modelica/Rumoca/Optimization/), [ReinforcementLearning](modelica/Rumoca/ReinforcementLearning/) |
 
-Browse the systems and worlds, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/). For a description of each package, see the [package guide](modelica/Rumoca/README.md#packages).
+Browse the systems and worlds, inspect their source, or download the library in the [Model Browser](https://cognipilot.github.io/rumoca/library/).
 
 Browse the core library and content packs on `main` or a release tag in the [Modelica reference](https://cognipilot.github.io/rumoca/library/reference.html).
 
@@ -99,10 +164,14 @@ The [nightly Buildings report](https://cognipilot.github.io/rumoca/library-repor
 
 The [contributing guidelines](CONTRIBUTING.md) cover setup, verification, and pull requests. The [specification index](spec/README.md) lists the project's design rules. [Report an issue](https://github.com/CogniPilot/rumoca/issues).
 
+For a first build from the repository root, use the [pinned Rust toolchain](rust-toolchain.toml).
+
 ```sh
-cargo build --workspace
-cargo xtask verify quick
+cargo run --locked -p rumoca -- compile examples/models/SympyDecay.mo --model SympyDecay --emit dae-mo
 ```
+
+The [verification suites](CONTRIBUTING.md#common-commands) have additional
+prerequisites. Even `verify quick` runs full Modelica Standard Library parity.
 
 ## Citation
 

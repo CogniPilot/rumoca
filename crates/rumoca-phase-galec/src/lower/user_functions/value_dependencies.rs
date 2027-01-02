@@ -1,4 +1,7 @@
-use super::*;
+//! Read and write sets shared by loop partitioning and guard fusion.
+
+use crate::lower::expression_helpers::{any_expression, reference_parts};
+use crate::lower::gast;
 
 pub(in crate::lower) fn statement_depends_on(
     statement: &gast::Spanned<gast::Statement>,
@@ -92,4 +95,51 @@ fn reference_depends_on(reference: &gast::Reference, names: &[gast::Name]) -> bo
                 .iter()
                 .any(|subscript| expression_depends_on(subscript, names))
     })
+}
+
+pub(super) fn expression_has_call(expression: &gast::Expression) -> bool {
+    any_expression(expression, &mut |node| {
+        matches!(node, gast::Expression::Call(_)).then_some(true)
+    })
+}
+
+pub(in crate::lower) fn collect_defined_names(
+    statement: &gast::Spanned<gast::Statement>,
+    names: &mut Vec<gast::Name>,
+) {
+    match &statement.node {
+        gast::Statement::Assignment { target, .. } => collect_defined_reference(target, names),
+        gast::Statement::MultiAssignment { targets, .. } => {
+            for target in targets {
+                collect_defined_reference(target, names);
+            }
+        }
+        gast::Statement::If(value) => {
+            for branch in &value.branches {
+                for statement in &branch.body {
+                    collect_defined_names(statement, names);
+                }
+            }
+            if let Some(body) = &value.else_body {
+                for statement in body {
+                    collect_defined_names(statement, names);
+                }
+            }
+        }
+        gast::Statement::For(value) => {
+            for statement in &value.body {
+                collect_defined_names(statement, names);
+            }
+        }
+        gast::Statement::Call(_) | gast::Statement::Limit(_) | gast::Statement::Signal(_) => {}
+    }
+}
+
+fn collect_defined_reference(reference: &gast::Reference, names: &mut Vec<gast::Name>) {
+    let gast::Reference::Local(part) = reference else {
+        return;
+    };
+    if !names.contains(&part.name) {
+        names.push(part.name.clone());
+    }
 }

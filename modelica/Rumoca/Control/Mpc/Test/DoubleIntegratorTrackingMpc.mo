@@ -51,8 +51,6 @@ algorithm
     of the previous tick, takes one warm-started Gauss-Newton step on a
     10-interval horizon linearized through the port equations, and its
     first control drives the plant over the same tick. The step reference
-    is the constant target seen from the zero initial state. Unconstrained
-    Gauss-Newton tracking; constrained variants arrive with the M-B QP
-    solver.</p>
+    is the constant target seen from the zero initial state. This example applies no acceleration bounds.</p>
   </html>"));
 end DoubleIntegratorTrackingMpc;

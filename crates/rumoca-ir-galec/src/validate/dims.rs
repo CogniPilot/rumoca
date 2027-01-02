@@ -208,6 +208,13 @@ impl<'a> DimChecker<'a, '_> {
         self.check_static(&for_loop.start, "for-loop bound");
         if let Some(step) = &for_loop.step {
             self.check_static(step, "for-loop bound");
+            if crate::static_integer::evaluate(step, &|_, _| None) == Some(0) {
+                self.diags.push(GalecError::NonStaticExpression {
+                    location: self.cursor.here(),
+                    context: "for-loop step",
+                    reason: "a zero step does not define an iteration range",
+                });
+            }
         }
         self.check_static(&for_loop.stop, "for-loop bound");
         self.scope.push_iterator(for_loop.iterator.as_ref());
@@ -284,10 +291,8 @@ impl<'a> DimChecker<'a, '_> {
         }
     }
 
-    /// The trivially decidable slice of §3.2.1(a) bounds safety: a literal
-    /// subscript checked against a literal declared dimension (1-based).
-    /// Non-literal subscripts and dimensions await a static evaluator (the
-    /// "GALEC language conformance" ladder rung).
+    /// Bounds safety for statically proved literal arithmetic (1-based).
+    /// General iterator- and function-dependent bounds still need refinement.
     fn literal_bounds(&mut self, part_dims: &PartDims<'a>) {
         let pairs = part_dims
             .part
@@ -296,18 +301,22 @@ impl<'a> DimChecker<'a, '_> {
             .zip(part_dims.dimensions)
             .enumerate();
         for (position, (subscript, dimension)) in pairs {
-            let (Expression::Integer(index), Dimension::Expr(Expression::Integer(size))) =
-                (subscript, dimension)
-            else {
+            let Dimension::Expr(dimension) = dimension else {
                 continue;
             };
-            if *index < 1 || index > size {
+            let (Some(index), Some(size)) = (
+                crate::static_integer::evaluate(subscript, &|_, _| None),
+                crate::static_integer::evaluate(dimension, &|_, _| None),
+            ) else {
+                continue;
+            };
+            if index < 1 || index > size {
                 self.diags.push(GalecError::SubscriptOutOfBounds {
                     location: self.cursor.here(),
                     name: lexeme(&part_dims.part.name),
                     dimension: position + 1,
-                    index: *index,
-                    size: *size,
+                    index,
+                    size,
                 });
             }
         }

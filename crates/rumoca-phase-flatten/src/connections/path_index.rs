@@ -300,6 +300,7 @@ pub(super) fn strip_explicit_index_count(indices: &str, explicit_count: usize) -
 /// Example:
 /// - full=`plug_p.pin[2].i`, prefix=`plug_p.pin` => true
 /// - full=`resistor[1].p.i`, prefix=`resistor.p` => false (missing index is not on last segment)
+#[cfg(test)]
 pub(super) fn missing_index_on_last_prefix_segment(full_name: &str, prefix: &str) -> bool {
     let prefix_segments = path_segments_of(prefix);
     let name_parts = path_segments_of(full_name);

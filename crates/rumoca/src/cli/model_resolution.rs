@@ -25,9 +25,8 @@ pub(crate) fn ensure_model_file_readable(model_file: &str) -> Result<()> {
     if !path.exists() {
         bail!("model file `{model_file}` not found");
     }
-    // A rumoca-scenario.toml scenario fed to the model path otherwise parses as Modelica and
-    // dies on `[` with a dead-end syntax error; point at the right command
-    // instead.
+    // Catch a misplaced scenario here so the user sees the right command
+    // before the Modelica parser reports an unexpected opening bracket.
     if looks_like_scenario_config(path) {
         bail!(
             "`{model_file}` looks like a rumoca-scenario.toml scenario, not a Modelica model; \

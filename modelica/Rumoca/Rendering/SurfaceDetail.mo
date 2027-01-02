@@ -715,4 +715,8 @@ package SurfaceDetail "Continuous material detail across adjacent scenery tiles"
     green=g+0.37*(1-fade.fraction);
     blue=b+0.028*(1-fade.fraction);
   end RevealSurface;
+  annotation(Documentation(info="<html>
+<p><code>ReflectionRay</code> takes a unit eye-to-point direction and a unit normal. A
+direction along the normal reverses, while one tangent to the surface stays unchanged.</p>
+</html>"));
 end SurfaceDetail;

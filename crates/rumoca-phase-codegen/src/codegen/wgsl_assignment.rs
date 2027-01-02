@@ -1,5 +1,5 @@
 //! WebGPU code for independent evaluations of a stateless Solve schedule.
-use super::{CodegenError, create_environment, solve_template_compute_block_json};
+use super::{CodegenError, TEMPLATE_ENVIRONMENT, solve_template_compute_block_json};
 
 /// Render a checked assignment schedule as a binding-free WGSL value function.
 pub fn render_wgsl_value_function(
@@ -36,5 +36,5 @@ pub fn render_wgsl_value_function(
         p_count => layout.p_scalars().max(1),
         y_count => layout.y_scalars().max(1)
     };
-    Ok(create_environment().render_str(include_str!("wgsl_value_function.jinja"), context)?)
+    Ok(TEMPLATE_ENVIRONMENT.render_str(include_str!("wgsl_value_function.jinja"), context)?)
 }

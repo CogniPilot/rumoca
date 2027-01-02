@@ -44,9 +44,13 @@ algorithm
     xi[k + 1] := 0.5*(sumi - gr);
   end for;
   annotation(Documentation(info = "<html>
+<p>For a four-sample cosine, <code>Rumoca.FFT.realForward({1,0,-1,0})</code> gives real
+parts {0,2,0} and imaginary parts {0,0,0} up to roundoff. At 8 samples per second the
+middle bin is 2 Hz. In general, array position <code>k+1</code> represents frequency
+<code>k*sampleRate/n</code>. Supply a positive even sample count.</p>
 <p>A real sequence of length n has a conjugate-symmetric transform, so only
 bins 0 to n/2 are returned. The samples are transformed as one complex
-sequence of length n/2 and then split, which halves the work of
+sequence of length n/2 and then split. For a full complex input, use
 <a href=\"modelica://Rumoca.FFT.complexForward\">complexForward</a>.</p>
 </html>"));
 end realForward;

@@ -39,7 +39,7 @@ end PortableWarnings;
         &rumoca_solver::SimOptions::default(),
     )
     .unwrap();
-    let source = SolveExecutionSource::new(lowered.model().clone());
+    let source = SolveExecutionSource::new(lowered.model().clone()).unwrap();
     let model = source.model();
     let backend = WasmExecutionBackend::new(
         model.problem.layout.clone(),
@@ -127,7 +127,7 @@ end MessageFault;
         &rumoca_solver::SimOptions::default(),
     )
     .unwrap();
-    let source = SolveExecutionSource::new(lowered.model().clone());
+    let source = SolveExecutionSource::new(lowered.model().clone()).unwrap();
     let model = source.model();
     let mut checked = 0;
     for index in 0..model.problem.events.action_conditions.row_count() {
@@ -205,7 +205,7 @@ end GuardCapture;
         &rumoca_solver::SimOptions::default(),
     )
     .unwrap();
-    let source = SolveExecutionSource::new(lowered.model().clone());
+    let source = SolveExecutionSource::new(lowered.model().clone()).unwrap();
     let model = source.model();
     let mut checked = 0;
     for index in 0..model.problem.events.action_conditions.row_count() {

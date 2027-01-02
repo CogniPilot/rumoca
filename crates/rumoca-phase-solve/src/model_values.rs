@@ -8,7 +8,7 @@ use rumoca_eval_dae::{NumericEvaluationError, NumericEvaluationErrorKind, Numeri
 use rumoca_ir_dae as dae;
 use rumoca_ir_solve as solve;
 
-use crate::{LowerError, lower_selection};
+use crate::LowerError;
 pub(crate) use input_defaults::InputInitializationFact;
 
 /// Failure while constructing the complete executable Solve root from one DAE.
@@ -51,6 +51,7 @@ impl From<LowerError> for SolveModelLoweringError {
 
 /// Complete checked Solve construction plus its phase-owned timing split.
 pub struct LoweredSolveModel<'source> {
+    source: &'source dae::Dae,
     model: solve::ValidatedSolveModel,
     prepared: rumoca_phase_structural::PreparedDae<'source>,
     formal_aliases: rumoca_phase_structural::AliasQuotientReport,
@@ -61,6 +62,43 @@ pub struct LoweredSolveModel<'source> {
     pub(crate) input_initializations: Vec<InputInitializationFact>,
     refresh_profile: crate::RefreshProfile,
     call_arithmetic: solve::SolveArithmeticProfile,
+    export_mode: Option<Box<solve::fmi::FmiDaeModeOutcome>>,
+}
+
+/// Executable trajectory admission issued only by consuming an actual
+/// correlated DAE/Solve lowering. Raw ParameterClassification and numerical
+/// sensitivity plans are data, not authorization to execute a trajectory.
+///
+/// ```compile_fail
+/// # use rumoca_phase_solve::TrajectorySensitivityAdmission;
+/// fn forge(plan: rumoca_ir_solve::SensitivityProblem,
+///          classifications: rumoca_ir_solve::ParameterClassification) {
+///     let _ = TrajectorySensitivityAdmission { plan, classifications };
+/// }
+/// ```
+pub struct TrajectorySensitivityAdmission {
+    plan: solve::SensitivityProblem,
+    classifications: solve::ParameterClassification,
+}
+
+impl TrajectorySensitivityAdmission {
+    pub fn source(&self) -> &solve::SolveExecutionSource {
+        self.plan.source()
+    }
+
+    pub fn parameters(&self) -> &[solve::SensitivityParameter] {
+        self.plan.parameters()
+    }
+
+    pub fn excluded(&self) -> &[solve::ExcludedParameter] {
+        self.classifications.excluded()
+    }
+
+    /// Consume the issued wrapper; the numerical plan alone cannot start
+    /// a runtime trajectory. The solver's public entry requires this wrapper.
+    pub fn into_plan(self) -> solve::SensitivityProblem {
+        self.plan
+    }
 }
 
 /// Phase-owned milestones in complete Solve-model construction.
@@ -73,7 +111,7 @@ pub enum SolveModelLoweringStage {
 impl LoweredSolveModel<'_> {
     /// The fmi-ls-dae DAE mode of this model, lowered now from the prepared
     /// DAE it retains; or why it has none.
-    pub(crate) fn fmi_dae_mode(&self) -> solve::fmi::FmiDaeModeOutcome {
+    pub(crate) fn fmi_dae_mode(&mut self) -> solve::fmi::FmiDaeModeOutcome {
         let refused = |why: &str| Err(solve::fmi::FmiDaeModeError::new(why));
         if self.refresh_profile != crate::RefreshProfile::Scalar {
             return refused("the model was not lowered with the FMI export's scalar profile");
@@ -89,8 +127,20 @@ impl LoweredSolveModel<'_> {
         {
             return refused("the model switches between reduced state-selection charts");
         }
+        if let Some(mode) = self.export_mode.take() {
+            let reads = rumoca_eval_solve::to_scalar_program_block(
+                &self.model().problem.continuous.derivative_rhs,
+            )
+            .ok()
+            .and_then(|block| solve::fmi::FmiDaeReads::of_block(&block));
+            return (*mode).map(|mode| mode.with_derivative_reads(reads));
+        }
         self.prepared.inspect(|system| {
-            crate::lower::lower_fmi_dae_mode(system, &self.model().problem, self.call_arithmetic)
+            crate::lower::fmi_dae_mode::prepare_fmi_dae_mode(
+                system,
+                &self.model().problem,
+                self.call_arithmetic,
+            )
         })
     }
 
@@ -142,6 +192,28 @@ impl LoweredSolveModel<'_> {
     #[must_use]
     pub fn model(&self) -> &solve::SolveModel {
         self.model.model()
+    }
+
+    /// The sole executable sensitivity admission path. The classification
+    /// is derived from the original source and this exact checked lowered root
+    /// after experiment-level overrides, not supplied by the caller.
+    pub fn into_trajectory_sensitivity(
+        self,
+        requested: &[String],
+    ) -> Result<TrajectorySensitivityAdmission, solve::SensitivityRefusal> {
+        let classifications =
+            crate::select_sensitivity_parameters(self.source, &self.model().problem);
+        let names = if requested.is_empty() {
+            classifications.selected()
+        } else {
+            requested
+        };
+        let source = solve::SolveExecutionSource::from_validated(self.model);
+        let plan = solve::SensitivityProblem::construct(source, names, &classifications)?;
+        Ok(TrajectorySensitivityAdmission {
+            plan,
+            classifications,
+        })
     }
 
     /// Apply one checked experiment-level initial-state override without
@@ -257,13 +329,55 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
     input_policy: dae::InputInitializationPolicy,
     profile: crate::RefreshProfile,
     arithmetic: impl Into<SolveModelArithmetic>,
+    begin_stage: impl FnMut(SolveModelLoweringStage),
+) -> Result<LoweredSolveModel<'source>, SolveModelLoweringError> {
+    lower_product(
+        model,
+        overrides,
+        input_policy,
+        profile,
+        arithmetic.into(),
+        begin_stage,
+        None,
+    )
+}
+
+/// Issue the optional fmi-ls-dae programs on the same typed call table as
+/// the scalar host. Other products pay for neither traversal nor owners.
+pub fn lower_fmi_dae_solve_model<'source>(
+    model: &'source dae::Dae,
+    overrides: &HashMap<String, f64>,
+    arithmetic: SolveModelArithmetic,
+    begin_stage: impl FnMut(SolveModelLoweringStage),
+) -> Result<LoweredSolveModel<'source>, SolveModelLoweringError> {
+    let mut mode = None;
+    let mut lowered = lower_product(
+        model,
+        overrides,
+        dae::InputInitializationPolicy::FmiExportDefaults,
+        crate::RefreshProfile::Scalar,
+        arithmetic,
+        begin_stage,
+        Some(&mut mode),
+    )?;
+    lowered.export_mode = mode.map(Box::new);
+    Ok(lowered)
+}
+
+fn lower_product<'source>(
+    model: &'source dae::Dae,
+    overrides: &HashMap<String, f64>,
+    input_policy: dae::InputInitializationPolicy,
+    profile: crate::RefreshProfile,
+    arithmetic: SolveModelArithmetic,
     mut begin_stage: impl FnMut(SolveModelLoweringStage),
+    dae_mode: Option<&mut Option<solve::fmi::FmiDaeModeOutcome>>,
 ) -> Result<LoweredSolveModel<'source>, SolveModelLoweringError> {
     begin_stage(SolveModelLoweringStage::Programs);
     let program_start = rumoca_core::maybe_start_timer();
     let selection = prepare_selection(model, overrides, input_policy)?;
-    let arithmetic = arithmetic.into();
-    let package = lower_selection(&selection, overrides, profile, arithmetic)?;
+    let package =
+        crate::lower_selection_for_product(&selection, overrides, profile, arithmetic, dae_mode)?;
     let artifacts = package.executable_artifacts()?;
     let prepared = selection.primary;
     let formal_aliases = selection.formal_aliases;
@@ -285,9 +399,11 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
         external_tables: solve::ExternalTables::new(model.external_tables().to_vec()),
         visible_projection: vectors.visible_projection,
     };
+    let source = model;
     let model = solve::ValidatedSolveModel::new(solve_model).map_err(LowerError::from)?;
     let runtime_value_seconds = rumoca_core::maybe_elapsed_seconds(runtime_value_start);
     Ok(LoweredSolveModel {
+        source,
         model,
         prepared,
         formal_aliases,
@@ -298,6 +414,7 @@ pub fn lower_solve_model_with_call_arithmetic<'source>(
         input_initializations: vectors.input_initializations,
         refresh_profile: profile,
         call_arithmetic: arithmetic.calls,
+        export_mode: None,
     })
 }
 
@@ -441,6 +558,15 @@ where
                     self.problem.solve_layout.variable_storage_runs[id.index() as usize].value_kind,
                 )?);
                 issued.numerical_values()
+            } else if self.input_policy == dae::InputInitializationPolicy::RequireRuntimeDriver {
+                self.evaluator
+                    .source_initial_values(id)
+                    .map_err(evaluation_error)?
+                    .checked_scalar_values(
+                        variable.value_type().scalar_type(),
+                        variable.declaration().span(),
+                    )
+                    .map_err(evaluation_error)?
             } else {
                 self.evaluator
                     .initial_values(id)

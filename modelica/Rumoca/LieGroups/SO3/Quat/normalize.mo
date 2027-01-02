@@ -10,4 +10,10 @@ algorithm
   // Keep the zero-input fallback total so generated-code evaluators do not
   // divide by zero while constructing inactive branches.
   q_n := if n > tolerance then q / n else {1.0, 0.0, 0.0, 0.0};
+  annotation(Documentation(info="<html>
+<p>For a quaternion in scalar-first order, divide all components by the Euclidean norm.
+For example, <code>{0,0,0,2}</code> becomes <code>{0,0,0,1}</code>. If the norm is at
+most 1e-12 the function returns the identity <code>{1,0,0,0}</code>. Check the input
+norm separately when missing or near-zero data should be rejected.</p>
+</html>"));
 end normalize;

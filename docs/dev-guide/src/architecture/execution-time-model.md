@@ -71,8 +71,8 @@ wait time to the kernel duration counts their overlap twice.
 
 ## Evaluate complete updates
 
-The short [AgiBot](../../../../examples/benchmarks/agibot_speed/README.md#standalone-gpu-training)
-and [MicroDuck](../../../../examples/benchmarks/microduck_training/README.md#compare-one-hosted-walking-ppo-update)
+The short [AgiBot](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/agibot_speed/README.md#standalone-gpu-training)
+and [MicroDuck](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/microduck_training/README.md#compare-one-hosted-walking-ppo-update)
 comparisons use six decisions per world, four physics ticks per decision
 and five full-batch proximal policy optimization (PPO) epochs. For `W`
 worlds and `U` updates completed in `T` seconds, report `6 × W × U / T`
@@ -108,7 +108,7 @@ Reaching the bound certifies the best time for that graph. Exhausting the
 budget alone gives no such guarantee.
 
 The first codegen consumer takes the checked Solve Map invocations from
-`prepare_map_stages` and [target timing rows](../../../../crates/rumoca-phase-codegen/src/templates/cuda-ode/README.md#choosing-the-width-of-a-checked-map).
+`prepare_map_stages` and [target timing rows](https://github.com/CogniPilot/rumoca/blob/main/crates/rumoca-phase-codegen/src/templates/cuda-ode/README.md#choosing-the-width-of-a-checked-map).
 All invocations share one stream, so the best width for each independent
 family also minimizes their sum. The renderer uses the chosen widths and
 preserves the ordinary entry, operand order, iterations and fault behavior.
@@ -136,7 +136,7 @@ surrogate and would still require checking the final discrete plan.
 
 ### Device measurements
 
-The [reproducible RTX 3090 checks](../../../../examples/benchmarks/gpu_execution_time/README.md)
+The [reproducible RTX 3090 checks](https://github.com/CogniPilot/rumoca/blob/main/examples/benchmarks/gpu_execution_time/README.md)
 separate two questions. A warm graph replay estimates the next synchronized
 update. The Modelica hardware equations forecast a generated gradient
 kernel at unseen batch sizes. The replay measures most of its inputs

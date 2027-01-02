@@ -59,4 +59,9 @@ package Trained "Checkpoint schema shared by the motion and panel predictors"
     parameter Real supportMean[63,1]=readRealMatrix(path,"supportMean",63,1);
     parameter Real loadScale[95,1]=readRealMatrix(path,"loadScale",95,1);
   end Geometry;
+  annotation(Documentation(info="<html>
+<p>The predictors require named matrices from the MAT v4 checkpoint. Both hidden widths are
+96. The panel output includes 24 main, 16 jib and 10 support values plus 95 additional
+entries. Check matrix dimensions before substituting weights.</p>
+</html>"));
 end Trained;

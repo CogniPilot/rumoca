@@ -12,4 +12,9 @@ algorithm
       end for;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Replace negative entries with zero in a row by column by channel tensor. Positive values
+pass through unchanged. For a bounded output, see
+<a href=\"modelica://Rumoca.NeuralNetworks.relu6\">relu6</a>.</p>
+</html>"));
 end relu;

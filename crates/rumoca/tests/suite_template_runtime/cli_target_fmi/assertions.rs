@@ -102,7 +102,7 @@ fn packaged_fmi_checks_a_noevent_assertion_at_accepted_points() {
         let source = format!(
             r#"
 model AcceptedAssertion
- Real x(start=0,fixed=true);
+ Real x(start=0,fixed=true,nominal=100,unit="m");
  {declaration}
 equation
  der(x)=sin(10*time);
@@ -133,8 +133,51 @@ end AcceptedAssertion;
                 usize::from(!event.is_empty()),
                 "{label}/{target}: only the when-clause owns an indicator"
             );
+            assert!(
+                description.contains("<Unit name=\"m\"><BaseUnit m=\"1\"/>"),
+                "{description}"
+            );
+            assert!(description.contains("unit=\"m\""), "{description}");
+            assert!(description.contains("nominal=\"100.0\""), "{description}");
             run_accepted_driver(label, target, &root, &description);
         }
+    }
+}
+
+/// A completed-step callback is unnecessary for an event-free explicit
+/// state, but is necessary for a warning checked at accepted points.
+#[test]
+fn fmi3_completed_step_flag_matches_accepted_point_work() {
+    for (assertion, required) in [
+        ("", false),
+        (
+            r#"assert(noEvent(time < 0.06), "late warning", AssertionLevel.warning);"#,
+            true,
+        ),
+    ] {
+        let source = format!(
+            "model AcceptedWarning\nReal x(start=0,fixed=true);\nequation\nder(x)=1;\n{assertion}\nend AcceptedWarning;"
+        );
+        let compiled = rumoca::Compiler::new()
+            .model("AcceptedWarning")
+            .compile_str(&source, "AcceptedWarning.mo")
+            .expect("compile warning fixture");
+        let work = tempdir().expect("temporary FMI target");
+        rumoca::compile_packaged_target(
+            &compiled,
+            "AcceptedWarning",
+            "fmi3",
+            work.path().to_owned(),
+        )
+        .expect("package warning fixture");
+        let text = fs::read_to_string(work.path().join("AcceptedWarning/modelDescription.xml"))
+            .expect("read XML");
+        assert_eq!(indicator_count("fmi3", &text), 0, "{text}");
+        assert_eq!(
+            text.contains("needsCompletedIntegratorStep=\"true\""),
+            required,
+            "{text}"
+        );
     }
 }
 
@@ -155,7 +198,19 @@ fn run_accepted_driver(label: &str, target: &str, root: &std::path::Path, descri
     };
     let input = root.join("accepted.c");
     let binary = root.join("accepted");
-    fs::write(&input, driver.replace("@TOKEN@", token)).unwrap();
+    let needs_completed_step = if target == "fmi2" {
+        !description.contains("completedIntegratorStepNotNeeded=\"true\"")
+    } else {
+        description.contains("needsCompletedIntegratorStep=\"true\"")
+    };
+    fs::write(
+        &input,
+        driver.replace("@TOKEN@", token).replace(
+            "@NEEDS_COMPLETED_STEP@",
+            if needs_completed_step { "1" } else { "0" },
+        ),
+    )
+    .unwrap();
     checked_output(
         Command::new("cc")
             .args([
@@ -236,13 +291,15 @@ int main(int argc, char** argv) {
     if (fmi2NewDiscreteStates(m, &info) != fmi2OK || fmi2EnterContinuousTimeMode(m) != fmi2OK) return 2;
     double x = 0.0, dx = 0.0;
     fmi2Boolean enter, terminate;
+    double nominal;
+    if (fmi2GetNominalsOfContinuousStates(m, &nominal, 1) != fmi2OK || nominal != 100.0) return 7;
     if (fmi2SetTime(m, 0.07) != fmi2OK || fmi2SetContinuousStates(m, &x, 1) != fmi2OK || fmi2GetDerivatives(m, &dx, 1) != fmi2OK) return 5;
     printf("trial ok\n");
     for (int k = 1; k <= 100; ++k) {
         const double t = 0.001 * k;
         x += 0.001 * dx;
         if (fmi2SetTime(m, t) != fmi2OK || fmi2SetContinuousStates(m, &x, 1) != fmi2OK || fmi2GetDerivatives(m, &dx, 1) != fmi2OK) return 6;
-        if (fmi2CompletedIntegratorStep(m, fmi2True, &enter, &terminate) != fmi2OK) { printf("failed at %.3f\n", t); return logged ? 0 : 3; }
+        if (@NEEDS_COMPLETED_STEP@ && fmi2CompletedIntegratorStep(m, fmi2True, &enter, &terminate) != fmi2OK) { printf("failed at %.3f\n", t); return logged ? 0 : 3; }
     }
     return 4;
 }
@@ -280,13 +337,15 @@ int main(int argc, char** argv) {
     if (fmi3UpdateDiscreteStates(m, &b1, &b2, &b3, &b4, &b5, &next) != fmi3OK || fmi3EnterContinuousTimeMode(m) != fmi3OK) return 2;
     double x = 0.0, dx = 0.0;
     fmi3Boolean enter, terminate;
+    double nominal;
+    if (fmi3GetNominalsOfContinuousStates(m, &nominal, 1) != fmi3OK || nominal != 100.0) return 7;
     if (fmi3SetTime(m, 0.07) != fmi3OK || fmi3SetContinuousStates(m, &x, 1) != fmi3OK || fmi3GetContinuousStateDerivatives(m, &dx, 1) != fmi3OK) return 5;
     printf("trial ok\n");
     for (int k = 1; k <= 100; ++k) {
         const double t = 0.001 * k;
         x += 0.001 * dx;
         if (fmi3SetTime(m, t) != fmi3OK || fmi3SetContinuousStates(m, &x, 1) != fmi3OK || fmi3GetContinuousStateDerivatives(m, &dx, 1) != fmi3OK) return 6;
-        if (fmi3CompletedIntegratorStep(m, fmi3True, &enter, &terminate) != fmi3OK) { printf("failed at %.3f\n", t); return logged ? 0 : 3; }
+        if (@NEEDS_COMPLETED_STEP@ && fmi3CompletedIntegratorStep(m, fmi3True, &enter, &terminate) != fmi3OK) { printf("failed at %.3f\n", t); return logged ? 0 : 3; }
     }
     return 4;
 }

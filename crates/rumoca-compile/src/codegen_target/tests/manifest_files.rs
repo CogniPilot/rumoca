@@ -257,3 +257,64 @@ reverse_ns = 500
         expect_target_error(&bad, "paired forward_bytes");
     }
 }
+
+#[test]
+fn fixed_scalar_calls_require_the_standalone_scalar_plan() {
+    let source = |ir: &str, table: &str, options: &str| {
+        format!(
+            r#"version = 1
+ir = "{ir}"
+reads = ["{ir}"]
+fixed_scalar_calls = true
+[{table}]
+{options}
+[[files]]
+path = "out"
+template = "out.jinja"
+"#
+        )
+    };
+    for table in ["capabilities", "requirements", "requires"] {
+        let valid = source("solve", table, "scalar_fallback = true");
+        let manifest = parse_target_manifest(&valid).unwrap();
+        assert!(manifest.fixed_scalar_calls());
+        let raw: super::super::TargetManifest = toml::from_str(&valid).unwrap();
+        assert!(raw.fixed_scalar_calls());
+        let unknown = valid.replace("fixed_scalar_calls", "fixed_scalar_callz");
+        assert!(parse_target_manifest(&unknown).is_err());
+        for (ir, options) in [
+            ("solve", "scalar_fallback = false"),
+            ("solve", ""),
+            ("dae", "scalar_fallback = true"),
+            (
+                "solve",
+                "scalar_fallback = true\ntyped_owners = \"rust\"\ntyped_operations = []",
+            ),
+        ] {
+            expect_target_error(&source(ir, table, options), "fixed_scalar_calls");
+        }
+    }
+}
+
+#[test]
+fn explicit_false_is_distinct_from_an_omitted_reference_role() {
+    let source = r#"version = 1
+ir = "solve"
+reads = ["solve"]
+[[files]]
+path = "out"
+template = "out.jinja"
+"#;
+    let manifest = parse_target_manifest(source).unwrap();
+    let role: bool = manifest.files[0].structured_reference;
+    assert!(!role);
+    assert!(!manifest.fixed_scalar_calls());
+    assert!(parse_target_manifest(&format!("{source}# structured_reference = false")).is_ok());
+    for declaration in [
+        r#""\u0073tructured_reference" = false"#,
+        "structured_reference = false",
+        "structured_reference = true",
+    ] {
+        expect_target_error(&format!("{source}{declaration}"), "structured_reference");
+    }
+}

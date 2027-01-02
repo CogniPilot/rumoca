@@ -2,7 +2,7 @@ within Rumoca.SLAM.PoseGraph;
 // Staged graph/map/filter publication. Raw captures and measured edges never
 // change during correction. Graph pose means have a separate versioned owner.
 // Geometry-only map outputs are not independent filter measurements.
-package RGBDGraphEstimatorCommit
+package RGBDGraphEstimatorCommit "Apply a corrected pose view to estimator state"
   import GraphGaugeUncertainty = Rumoca.SLAM.PoseGraph.GraphGaugeUncertainty;
   import RGBDGraphMeasurements = Rumoca.SLAM.PoseGraph.RGBDGraphMeasurements;
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
@@ -279,4 +279,9 @@ package RGBDGraphEstimatorCommit
     end if;
     if not result.accepted then result.projectedCount := 0; result.prunedCount := 0; end if;
   end Commit;
+  annotation(Documentation(info="<html>
+<p>Use <code>FromLocalization</code> for initial construction only. When resuming after a
+correction, retain the pose view produced by <code>Commit</code>. The original capture poses
+cannot reconstruct the corrected means.</p>
+</html>"));
 end RGBDGraphEstimatorCommit;

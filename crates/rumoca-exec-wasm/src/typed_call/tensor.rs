@@ -26,7 +26,7 @@ impl Emitter<'_> {
                 );
                 self.scale(*destination, *aggregate, *scalar, status);
             }
-            solve::SolveOperation::Identity { destination } => self.identity(*destination),
+            solve::SolveOperation::Identity { destination } => self.identity(*destination)?,
             _ => unreachable!("checked tensor dispatch"),
         }
         Ok(())
@@ -77,7 +77,10 @@ impl Emitter<'_> {
         }
     }
 
-    fn identity(&mut self, destination: solve::SolveRegisterId) {
+    fn identity(
+        &mut self,
+        destination: solve::SolveRegisterId,
+    ) -> Result<(), TypedCallCompileError> {
         let extent = self.program.register_types()[destination.index()].dimensions()[0];
         let one = if matches!(
             self.scalar(destination),
@@ -92,6 +95,7 @@ impl Emitter<'_> {
             e.cell_address(destination);
             e.diagonal_select(|e| e.push(I::I64Const(one)));
             e.push(I::I64Store(CELL));
-        });
+        })?;
+        Ok(())
     }
 }

@@ -2,7 +2,7 @@ within Rumoca.SLAM.LoopClosure;
 // Persistent keyframe ownership, independent of the current single-reference
 // filter. A saved histogram and its calibrated geometry share one record/slot.
 // These functions are not yet connected to the browser SLAM estimator.
-package RGBDKeyframes
+package RGBDKeyframes "Store calibrated image geometry with feature histograms"
   import RGBDUncertaintyInverse6 = Rumoca.SLAM.Localization.RGBDUncertaintyInverse6;
   import RGBDUncertaintyProper = Rumoca.SLAM.Localization.RGBDUncertaintyProper;
 
@@ -422,4 +422,9 @@ package RGBDKeyframes
       next := Empty(generation,vocabularyVersion);
     end if;
   end Reset;
+  annotation(Documentation(info="<html>
+<p>The catalog has 128 reusable slots. A frame can hold 350 features with 49 values per
+descriptor. Use the frame identifier for lookup, since a slot can later hold a different
+image. The image epoch records acquisition independently of simulation time.</p>
+</html>"));
 end RGBDKeyframes;

@@ -3,14 +3,32 @@
 //! This module converts instance equations to flat equations in
 //! residual form (0 = residual).
 
+pub(crate) mod affine;
+pub(crate) mod array_family;
+mod array_rewrite;
+mod assert_equations;
+mod branch_actions;
+mod cheapen;
+mod conditional_and_eval;
+mod connections_graph;
+mod der_divergent_branches;
+mod flattened_equations;
 mod if_diagnostics;
+mod if_equation_alignment;
+mod if_equation_multi_output;
+mod parameter_selections;
+mod scalar_loop_body;
+mod shape_inference;
+mod structured_domain;
 mod template_conditionals;
+mod template_domains;
+mod template_eligibility;
+mod zero_sized_reductions;
 
 use if_diagnostics::mismatched_if_equation_description;
 
 use std::{collections::HashSet, sync::Arc};
 
-mod shape_inference;
 pub(crate) use shape_inference::{
     ExpressionShape, infer_component_ref_shape, infer_simple_equation_dims,
     infer_simple_equation_scalar_count, is_tuple_receiver_equation_lhs, one_element_array_dims,
@@ -31,33 +49,13 @@ use crate::errors::FlattenError;
 use crate::static_subscripts::try_constant_integer;
 use crate::{Context, qualify_expression_imports_with_def_map_ctx};
 
-pub(crate) mod affine;
-pub(crate) mod array_family;
-mod assert_equations;
-mod branch_actions;
-mod cheapen;
-mod conditional_and_eval;
-mod der_divergent_branches;
-mod if_equation_alignment;
-mod if_equation_multi_output;
-mod parameter_selections;
-mod template_eligibility;
-use branch_actions::split_branch_terminates;
-use cheapen::{CheapenPlan, build_cheapen_plan, cheapen_equation_bodies, placeholder_interiors};
-use der_divergent_branches::{branches_differ_in_der_targets, try_select_parameter_branch};
-pub(crate) use parameter_selections::parameter_branch_selection;
-use parameter_selections::refuse_non_evaluable_range;
-mod connections_graph;
-mod flattened_equations;
-mod scalar_loop_body;
-mod structured_domain;
-mod template_domains;
-mod zero_sized_reductions;
 use assert_equations::{
     AssertEquationLowering, flatten_assert_equation, flatten_assert_function_call,
     flatten_evaluated_call, is_assert_function_call, is_evaluated_call_equation,
 };
 pub(crate) use assert_equations::{decode_assert_arguments, decode_terminate_arguments};
+use branch_actions::split_branch_terminates;
+use cheapen::{CheapenPlan, build_cheapen_plan, cheapen_equation_bodies, placeholder_interiors};
 pub(crate) use conditional_and_eval::build_eval_context;
 use conditional_and_eval::*;
 pub(crate) use conditional_and_eval::{
@@ -65,7 +63,10 @@ pub(crate) use conditional_and_eval::{
     substitute_index_in_expression,
 };
 use connections_graph::{extract_vcg_data_from_function_call, is_side_effect_only_function};
+use der_divergent_branches::{branches_differ_in_der_targets, try_select_parameter_branch};
 pub(crate) use flattened_equations::FlattenedEquations;
+pub(crate) use parameter_selections::parameter_branch_selection;
+use parameter_selections::refuse_non_evaluable_range;
 use structured_domain::{
     SourceStructuredIteration, compact_domain_from_iterations, independent_for_bodies,
     lift_full_iteration_child_family,
@@ -523,7 +524,7 @@ fn flatten_function_call_equation(
     def_map: Option<&crate::ResolveDefMap>,
     origin: &flat::EquationOrigin,
 ) -> Result<FlattenedEquations, FlattenError> {
-    if is_assert_function_call(comp) {
+    if is_assert_function_call(ctx, comp) {
         return flatten_assert_function_call(
             AssertEquationLowering::new(ctx, prefix, span, def_map, origin.clone()),
             args,
@@ -537,7 +538,7 @@ fn flatten_function_call_equation(
         );
     }
     connections_graph::record_ignored_call_equation(ctx, comp);
-    extract_vcg_data_from_function_call(comp, args, prefix)
+    extract_vcg_data_from_function_call(ctx.predefined_intrinsics, comp, args, prefix)
 }
 
 /// Create a residual expression: lhs - rhs
@@ -570,16 +571,15 @@ fn make_residual(
 ///
 /// Nonempty constructors retain their existing expansion. Empty constructors
 /// retain the source body for canonical element-type and shape checking.
-// SPEC_0021: Exception - exhaustive expression-tree rewrite over AST variants.
-#[allow(clippy::too_many_lines)]
 fn expand_array_comprehensions_in_expression(
     ctx: &Context,
     expr: &ast::Expression,
     prefix: &ast::QualifiedName,
     span: rumoca_core::Span,
 ) -> Result<ast::Expression, FlattenError> {
-    match expr {
-        ast::Expression::ArrayComprehension {
+    use ast::Expression;
+    let child_span = match expr {
+        Expression::ArrayComprehension {
             expr: body,
             indices,
             filter,
@@ -594,154 +594,26 @@ fn expand_array_comprehensions_in_expression(
                 span,
             )?;
             // MLS §10.3.4 and §10.7: an empty domain still owns its checked body type/shape.
-            if matches!(&expanded, ast::Expression::Array { elements, .. } if elements.is_empty()) {
+            if matches!(&expanded, Expression::Array { elements, .. } if elements.is_empty()) {
                 return Ok(expr.clone());
             }
-            Ok(expanded)
+            return Ok(expanded);
         }
-        ast::Expression::Binary { op, lhs, rhs, span } => Ok(ast::Expression::Binary {
-            op: op.clone(),
-            lhs: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, lhs, prefix, *span,
-            )?),
-            rhs: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, rhs, prefix, *span,
-            )?),
-            span: *span,
-        }),
-        ast::Expression::Unary { op, rhs, span } => Ok(ast::Expression::Unary {
-            op: op.clone(),
-            rhs: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, rhs, prefix, *span,
-            )?),
-            span: *span,
-        }),
-        ast::Expression::FunctionCall {
-            comp,
-            args,
-            is_partial_application,
-            span,
+        Expression::FunctionCall {
+            comp, args, span, ..
         } => {
             if let Some(expanded) = expand_reduction_over_array_ref(ctx, comp, args, prefix, *span)?
             {
                 return Ok(expanded);
             }
-            Ok(ast::Expression::FunctionCall {
-                comp: comp.clone(),
-                args: expand_expression_list(ctx, args, prefix, *span)?,
-                is_partial_application: *is_partial_application,
-                span: *span,
-            })
+            *span
         }
-        ast::Expression::If {
-            branches,
-            else_branch,
-            ..
-        } => expand_if_expression(ctx, branches, else_branch, prefix, span),
-        ast::Expression::Array {
-            elements,
-            kind,
-            span,
-        } => Ok(ast::Expression::Array {
-            elements: expand_expression_list(ctx, elements, prefix, *span)?,
-            kind: *kind,
-            span: *span,
-        }),
-        ast::Expression::Tuple { elements, span } => Ok(ast::Expression::Tuple {
-            elements: expand_expression_list(ctx, elements, prefix, *span)?,
-            span: *span,
-        }),
-        ast::Expression::Range {
-            start,
-            step,
-            end,
-            span,
-        } => Ok(ast::Expression::Range {
-            start: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, start, prefix, *span,
-            )?),
-            step: step
-                .as_ref()
-                .map(|s| expand_array_comprehensions_in_expression(ctx, s, prefix, *span))
-                .transpose()?
-                .map(Arc::new),
-            end: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, end, prefix, *span,
-            )?),
-            span: *span,
-        }),
-        ast::Expression::Parenthesized { inner, span } => Ok(ast::Expression::Parenthesized {
-            inner: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, inner, prefix, *span,
-            )?),
-            span: *span,
-        }),
-        ast::Expression::ArrayIndex {
-            base,
-            subscripts,
-            span,
-        } => Ok(ast::Expression::ArrayIndex {
-            base: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, base, prefix, *span,
-            )?),
-            subscripts: subscripts.clone(),
-            span: *span,
-        }),
-        ast::Expression::FieldAccess {
-            base,
-            field,
-            field_def_id,
-            span,
-        } => Ok(ast::Expression::FieldAccess {
-            base: Arc::new(expand_array_comprehensions_in_expression(
-                ctx, base, prefix, *span,
-            )?),
-            field: field.clone(),
-            field_def_id: *field_def_id,
-            span: *span,
-        }),
-        _ => Ok(expr.clone()),
-    }
-}
-
-fn expand_expression_list(
-    ctx: &Context,
-    exprs: &[ast::Expression],
-    prefix: &ast::QualifiedName,
-    span: rumoca_core::Span,
-) -> Result<Vec<ast::Expression>, FlattenError> {
-    exprs
-        .iter()
-        .map(|expr| expand_array_comprehensions_in_expression(ctx, expr, prefix, span))
-        .collect()
-}
-
-fn expand_if_expression(
-    ctx: &Context,
-    branches: &[(ast::Expression, ast::Expression)],
-    else_branch: &ast::Expression,
-    prefix: &ast::QualifiedName,
-    span: rumoca_core::Span,
-) -> Result<ast::Expression, FlattenError> {
-    let branches = branches
-        .iter()
-        .map(|(cond, then_expr)| {
-            Ok::<_, FlattenError>((
-                expand_array_comprehensions_in_expression(ctx, cond, prefix, span)?,
-                expand_array_comprehensions_in_expression(ctx, then_expr, prefix, span)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let else_branch = Arc::new(expand_array_comprehensions_in_expression(
-        ctx,
-        else_branch,
-        prefix,
-        span,
-    )?);
-    Ok(ast::Expression::If {
-        branches,
-        else_branch,
-        span,
+        // A conditional expanded from an equation inherits its enclosing source span.
+        Expression::If { .. } => span,
+        _ => expr.span(),
+    };
+    array_rewrite::map_values(expr, child_span, |value| {
+        expand_array_comprehensions_in_expression(ctx, value, prefix, child_span)
     })
 }
 

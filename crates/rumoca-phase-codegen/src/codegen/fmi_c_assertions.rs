@@ -141,7 +141,7 @@ pub(super) fn text_starts(fmi: &minijinja::Value) -> Result<Vec<Vec<u8>>, Codege
             let text = start
                 .as_str()
                 .ok_or_else(|| CodegenError::template("a String start is not text"))?;
-            texts.push(text.as_bytes().to_vec());
+            texts.push(super::XmlText::checked(text)?.bytes().to_vec());
         }
     }
     Ok(texts)

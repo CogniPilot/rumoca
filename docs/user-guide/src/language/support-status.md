@@ -1,11 +1,10 @@
 # Language Support Status
 
-Rumoca implements a substantial and growing subset of the Modelica language.
-This page describes what you can rely on today and where the edges are. The
-ground truth is the continuously-run Modelica Standard Library (MSL) quality
-gate, which compiles and simulates MSL models on every change and blocks
-regressions (documented in the
-[Rumoca Dev Guide](https://cognipilot.github.io/rumoca/dev-guide/) book).
+A model can parse successfully and still fail during translation,
+initialization, simulation or export. Check the stage you intend to use.
+The [library report](https://cognipilot.github.io/rumoca/library-report/)
+records results for particular library versions and examples. A passing
+example establishes evidence for that case and configuration.
 
 ## What Works Well
 
@@ -17,48 +16,49 @@ regressions (documented in the
   index reduction for many higher-index systems.
 - **Events** — `when`/`elsewhen`, `pre`, `edge`, `reinit`, `sample`,
   if-expressions with event generation, `assert`, `terminate`.
-- **Arrays and regular stencil loops** — declarations, slicing, common array
-  builtins, and source-proven affine stencils from `for`-equation domains.
-  Targets that do not have native stencil kernels still receive exact scalar
-  fallback code.
-- **Initialization** — `start` attributes and initial equation handling.
-- **Experiment annotations** — `StopTime`, `StartTime`, `Tolerance`,
-  `Interval`, `Solver` are parsed and used by scenario and browser runs.
+- **Arrays** — integer dimensions, slices, common array functions and
+  regular stencil equations. Representation and export support vary by target.
+- **Initialization** — initial equations, start attributes and fixed initial
+  conditions. See [States and Initial Values](./overview.md#states-and-initial-values).
 
 ## Known Limitations
 
-- **High-index DAEs**: index reduction handles many mechanical-style
-  systems, but some structurally singular formulations (for example the
-  Cartesian pendulum with an explicit length constraint) are still rejected
-  with a *structurally singular system* diagnostic. Reformulate with
-  generalized coordinates, or watch the release notes — this area is under
-  active development.
-- **Event-heavy models with implicit solvers**: the default (`auto`)
-  solver currently selects an implicit method that can stall on rapidly
-  switching models. Workaround: `--solver rk-like` or
-  `annotation(experiment(Solver = "rk-like"))`.
-- **Arbitrary large libraries**: expect better results with explicit
-  examples and pinned packages than with arbitrary unported libraries; the
-  MSL gate tracks exactly which MSL models compile, simulate, and match
-  reference results.
-- **Direct CLI runs ignore `experiment` stop time** — pass `--t-end` or use
-  a batch scenario file (`[sim] t_end`). Browser/live runs are
-  operator-terminated and do not stop at that horizon.
+- **Index types.** Modelica permits Boolean and enumeration axes. This
+  revision can reject legal declarations such as `Real a[Boolean]` or
+  `Real a[Alias]` with `ET004` when `Alias` is derived from an enumeration.
+  The upper bound `end` has the axis type. For a Boolean axis it means
+  `true`, while `size(a,1)` is the integer 2. Changing the extent alone
+  changes what selectors are legal. See [MLS §10](https://specification.modelica.org/maint/3.7/arrays.html).
+- **Static checks.** A reached access `a[end+1]` on an integer axis with a
+  known extent can produce `ET009`. A selected `sqrt(-1.0)` can produce
+  `ET012`. An unselected branch still needs a compatible type. Passing
+  translation does not establish that every future input is in range.
+- **Constrained systems.** Some high-index or singular formulations fail
+  structural analysis. Inspect the unmatched equations and unknowns before
+  changing solver settings.
+- **Events and exports.** The [ball](../getting-started/quickstart.md)
+  runs natively. Its `when` clause makes the `dae-mo` exporter refuse it
+  with `unsupported-feature:events`. Use `--emit flat-mo` for readable
+  equations or `--emit dae-json` to inspect the DAE.
+- **Libraries.** Make the required [source roots](./libraries.md) available
+  and record package versions. A successful lookup is only the first check.
 
 ## Checking a Specific Model
 
-The fastest way to find out whether your model is supported is to compile
-it:
+For a smooth model, replace `MyModel.mo` with your file.
+For example, use [Coffee.mo](../getting-started/first-model.md).
 
 ```bash
 rumoca compile MyModel.mo --emit dae-mo
 ```
 
-A clean DAE dump means parsing, resolution, type checking, flattening, and
-DAE lowering all succeeded. Then `rumoca sim` (or `--inspect structure`)
-exercises the structural preparation and the solver. Diagnostics carry
-source locations and are designed to name the offending equation or
-variable.
+A successful dump shows that the model reached DAE construction and
+that this exporter could render it. Next try `rumoca compile Coffee.mo
+--inspect structure` to inspect equation matching. Then run
+`rumoca sim Coffee.mo --dt 300 -o coffee.csv`. The direct CLI reads
+`experiment(StopTime=1800)` here, and `--t-end` overrides it. Check the
+temperature against the [analytical solution](../getting-started/first-model.md#a-cooling-cup-of-coffee).
+Record the version, command, inputs and first discrepancy when reporting a problem.
 
 If you hit something the compiler should support, please file an issue with
 the model at <https://github.com/CogniPilot/rumoca/issues>.

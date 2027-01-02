@@ -24,8 +24,8 @@ package Charts "Swappable local coordinate charts on SO(3) about a base orientat
     <a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Cayley\">Cayley</a> and <a href=\"modelica://Rumoca.LieGroups.SO3.Charts.Mrp\">Mrp</a>
     satisfy <code>to_Quat(-delta) = to_Quat(delta)^(-1)</code>, so their transition maps differ from each other
     only at third order. A linearization at <code>delta = 0</code> therefore gives identical A and B in any of them, even off
-    equilibrium. <a href=\"modelica://Rumoca.LieGroups.SO3.Charts.EulerB321\">EulerB321</a> is not symmetric, and gives a
-    different A whenever the linearization point is not an equilibrium. The choice among symmetric charts matters
+    equilibrium. <a href=\"modelica://Rumoca.LieGroups.SO3.Charts.EulerB321\">EulerB321</a> is asymmetric and can give a
+    different A away from equilibrium. The choice among symmetric charts matters
     away from the base: validity range, distance to singularity, and cost.</p>
   </html>"));
 end Charts;

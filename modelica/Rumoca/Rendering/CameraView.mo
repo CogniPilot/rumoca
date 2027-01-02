@@ -583,4 +583,9 @@ package CameraView "View controls and projection from a local orbit to an Earth 
   equation
     scale=55/max(55,length);
   end LocalTarget;
+  annotation(Documentation(info="<html>
+<p><code>Waterline</code> eases camera motion within a metre of the surface. An eye offset of
+0.5 m gives a displayed offset of 0.15625 m. Offsets of one metre or more in either direction
+pass through unchanged.</p>
+</html>"));
 end CameraView;

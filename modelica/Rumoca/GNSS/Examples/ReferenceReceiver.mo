@@ -195,4 +195,10 @@ equation
   navigation[30,:] = gps30.navigation;
   navigation[31,:] = gps31.navigation;
   navigation[32,:] = gps32.navigation;
+  annotation(Documentation(info="<html>
+<p>The receiver uses a common epoch and sampling period for all archived channels.
+<code>navigation</code> has one row per satellite in the reference data and five columns. See
+<a href=\"modelica://Rumoca.GNSS.Examples.OpenSky\">OpenSky</a> for the enclosing
+experiment.</p>
+</html>"));
 end ReferenceReceiver;

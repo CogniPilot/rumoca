@@ -1,10 +1,9 @@
 use super::*;
 
 impl TypeChecker {
-    /// Type check an instanced model using the overlay for modification context.
-    ///
-    /// This builds an evaluation context from the overlay's parameter values
-    /// and evaluates dimensions for components that have unevaluated dimensions.
+    /// Check the model with its instance overlay. Two components of the
+    /// same class can have different dimensions after parameter modification,
+    /// so dimension evaluation needs the bindings for the current instance.
     pub fn check_instanced(
         &mut self,
         tree: &ClassTree,
@@ -43,6 +42,7 @@ impl TypeChecker {
         // depend on each other through bindings and size(..) expressions.
         self.evaluate_all_dimensions_multi_pass(tree, overlay, &record_aliases);
         self.validate_dimensions(overlay);
+        self.validate_expanded_connection_indices(overlay);
         let previous_function_bindings = self.reachable_function_bindings.replace(Vec::new());
         let previous_constant_bindings = self.reachable_constant_bindings.replace(Vec::new());
         self.check_instanced_equations(tree, overlay, model_name, &type_table);
@@ -68,6 +68,34 @@ impl TypeChecker {
             self.finalize_effective_types(overlay, &type_table);
         }
         self.flush_eval_warnings();
+    }
+
+    /// Instantiation replaces connect equations by endpoint paths. Check the
+    /// original expanded array extents before Flatten can drop an invalid
+    /// endpoint (MLS §10.5.1), even if the indexed element does not exist.
+    fn validate_expanded_connection_indices(&mut self, overlay: &InstanceOverlay) {
+        let extents = rumoca_ir_ast::instance::ConnectionIndexExtents::from_overlay(overlay);
+        let direct = overlay
+            .classes
+            .values()
+            .flat_map(|class| &class.connections)
+            .filter(|connection| connection.family.is_none());
+        // Compact families are admitted against the same extents at Flatten.
+        for (endpoint, span) in direct.flat_map(|connection| {
+            [
+                (&connection.a, connection.span),
+                (&connection.b, connection.span),
+            ]
+        }) {
+            if let Err(error) = extents.validate(endpoint) {
+                self.emit_typecheck_error(TypeCheckError::phase_diagnostic(
+                    "ET009",
+                    format!("connect endpoint `{endpoint}`: {error}"),
+                    "invalid connection endpoint",
+                    span,
+                ));
+            }
+        }
     }
 
     /// Mint one deterministic identity for each resolved nominal-type/shape pair.
@@ -106,10 +134,14 @@ impl TypeChecker {
                 );
                 return;
             };
-            if matches!(type_table.get(canonical_type), Some(Type::Enumeration(_))) {
-                overlay.enumeration_types.insert(effective_id);
-            }
             assignments.push((*instance_id, effective_id));
+            let Some(Type::Enumeration(enumeration)) = type_table.get(canonical_type) else {
+                continue;
+            };
+            if !self.valid_enumeration_domain(data, enumeration) {
+                return;
+            }
+            overlay.enumeration_types.insert(effective_id);
         }
 
         for (instance_id, effective_id) in assignments {
@@ -122,6 +154,28 @@ impl TypeChecker {
             overlay.type_roots.insert(effective_id, canonical_type);
         }
         overlay.effective_types = catalog;
+    }
+
+    fn valid_enumeration_domain(
+        &mut self,
+        data: &rumoca_ir_ast::InstanceData,
+        enumeration: &EnumerationType,
+    ) -> bool {
+        let Some(literals) = &enumeration.literals else {
+            self.emit_effective_type_error(
+                data,
+                "enumeration(:) requires a concrete redeclaration",
+            );
+            return false;
+        };
+        if literals.is_empty() && !data.dims.contains(&0) {
+            self.emit_effective_type_error(
+                data,
+                "non-empty component has no value in enumeration()",
+            );
+            return false;
+        }
+        true
     }
 
     fn emit_effective_type_error(
@@ -444,6 +498,7 @@ impl TypeChecker {
             tree.get_class_by_qualified_name(crate::path_utils::class_name_leaf(model_name))
         });
         let Some(model_class) = model_class else {
+            self.validate_effective_unit_metadata(overlay);
             return;
         };
 
@@ -452,7 +507,8 @@ impl TypeChecker {
         let prev_instance_scope = self.current_instance_scope.take();
         let previous_class_instance_id = self.current_class_instance_id.take();
         let prev_instance_domain_shape = std::mem::take(&mut self.current_instance_domain_shape);
-        self.current_instance_semantics = InstanceSemanticScope::from_overlay(overlay);
+        self.current_instance_semantics =
+            InstanceSemanticScope::for_typecheck(overlay, self, type_table);
 
         if overlay.classes.is_empty() {
             self.check_declaration_only_overlay(tree, overlay, model_class, model_name, type_table);
@@ -468,6 +524,7 @@ impl TypeChecker {
                 );
             }
         }
+        self.validate_effective_unit_metadata(overlay);
         self.check_instanced_bindings(tree, overlay, type_table);
 
         self.current_declaration_semantics = previous_declarations;
@@ -518,6 +575,14 @@ impl TypeChecker {
                 type_table,
                 checked_declarations,
             );
+        }
+        if let Some(endpoints) = overlay.connection_selections.get(&class_data.instance_id) {
+            for endpoint in endpoints {
+                let domains = self.component_subscript_domains(endpoint, type_table);
+                crate::typechecker::traversal_adapter::walk_endpoint_subscripts(
+                    self, endpoint, &domains, type_table,
+                );
+            }
         }
         self.check_instanced_class_body(class_data, type_table);
 

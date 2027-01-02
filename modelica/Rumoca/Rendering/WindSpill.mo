@@ -187,4 +187,9 @@ package WindSpill "Spilling whitecaps tracked by the active red channel of the w
     coverage=(1-occluded)*weight;
     diameter=min(14,max(1,(69-58*seed)/max(.4,clipW)));
   end WindDrop;
+  annotation(Documentation(info="<html>
+<p><code>WindCell</code> resolves the wind direction from a bearing in radians. Neighbouring
+strips share a moving cross-section, so evaluate them at the same bearing and time to keep
+their edges together.</p>
+</html>"));
 end WindSpill;

@@ -343,8 +343,8 @@ Only shared prerequisite analyses can qualify for a justified, bidirectionally g
 |---|---|---|
 | Renderers consume Solve prerequisite analyses over checked programs | `rumoca-phase-solve` prepares checked call, storage, and arithmetic facts for `rumoca-phase-codegen` | Host and device renderers use the same proofs and print the admitted schedules |
 | Codegen and native execution share workspace placement analysis | `rumoca-phase-workspace` reads issued Solve lifetimes | `rumoca-ir-solve` checks each returned offset and extent. IR crates remain independent of phases. |
+| Trajectory sensitivity admission | Optional `rumoca-solver/trajectory-sensitivity` consumes only the opaque `rumoca-phase-solve` correlated lowering admission. | Raw classifications grant no execution authority. The immutable model/proof share one source; default BDF/native/runtime builds remain phase-free. |
 | Codegen and device runtimes share execution scheduling analysis | `rumoca-phase-schedule` ranks caller-admitted implementations and estimates resource occupancy | Codegen owns target declarations and emission. Device runtimes collect timings. |
 | The optional `rumoca-solver/native-wasm` feature consumes sealed `rumoca-exec-wasm` products and owns their canonical runtime error mapping; the execution crate never depends on the solver | Linked FMI kernel | Concrete entry execution preserves the dependency DAG |
 
-Input-boundary and simulation-composition ownership is
-[SPEC_0041 §5](SPEC_0041_CRATE_OWNERSHIP_CATALOG.md#5-input-and-simulation-composition-catalog-spec_0029-dependency-tiers).
+Input-boundary and simulation-composition ownership is [SPEC_0041 §5](SPEC_0041_CRATE_OWNERSHIP_CATALOG.md#5-input-and-simulation-composition-catalog-spec_0029-dependency-tiers).

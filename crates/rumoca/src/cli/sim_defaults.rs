@@ -4,7 +4,7 @@ use rumoca_sim::{SimOptions, SimSolverMode};
 
 /// The `(t_start, t_end)` window of a direct run. It starts at the model's
 /// `experiment(StartTime)` when finite, else 0. It ends at `--t-end` if given,
-/// else at the model's `experiment(StopTime)` when finite and after the start,
+/// else at the model's `experiment(StopTime)` when finite and at or after the start,
 /// else one time unit after the start. `experiment(Tolerance)` and
 /// `experiment(Solver)` are honored the same way.
 pub(crate) fn direct_sim_window(
@@ -22,7 +22,7 @@ pub(crate) fn direct_sim_window(
 /// The window of a direct `rumoca sim` run of `result`.
 pub(super) fn sim_window(
     args: &super::SimCommandArgs,
-    result: &crate::DaeCompilationResult,
+    result: &rumoca_compile::compile::DaeCompilationResult,
 ) -> (f64, f64) {
     direct_sim_window(
         args.t_end,
@@ -31,9 +31,33 @@ pub(super) fn sim_window(
     )
 }
 
+/// A direct batch end is an absolute time. Equal endpoints request the
+/// initialized sample, including at a nonzero experiment start. Compare the
+/// resolved endpoints directly so the check neither rounds nor shifts them.
+pub(super) fn checked_run_window((start, end): (f64, f64)) -> anyhow::Result<(f64, f64)> {
+    anyhow::ensure!(
+        start.is_finite() && end.is_finite() && start <= end,
+        "simulation times must be finite and the end must not precede the start"
+    );
+    Ok((start, end))
+}
+
+/// Both batch commands validate resolved settings before solver preparation.
+pub(crate) fn checked_batch_window(
+    window: (f64, f64),
+    dt: Option<f64>,
+    atol: Option<f64>,
+    rtol: Option<f64>,
+) -> anyhow::Result<(f64, f64)> {
+    let window = checked_run_window(window)?;
+    rumoca_core::scenario_config::validate_scenario_sim_numbers(None, dt, atol, rtol)
+        .map_err(anyhow::Error::msg)?;
+    Ok(window)
+}
+
 /// Options of a direct `sim` run. Explicit --atol/--rtol override the backend
 /// default so a host's tolerance policy can be reproduced exactly from the CLI.
-pub(super) fn direct_sim_options(
+pub(crate) fn direct_sim_options(
     window: (f64, f64),
     dt: Option<f64>,
     solver_mode: SimSolverMode,
@@ -60,6 +84,19 @@ pub(super) fn direct_sim_options(
 #[cfg(test)]
 mod tests {
     use super::direct_sim_window;
+
+    #[test]
+    fn direct_run_admits_initial_samples_and_rejects_invalid_windows() {
+        for start in [0.0, 2.0] {
+            let initial = direct_sim_window(Some(start), Some(start), Some(start + 1.0));
+            assert_eq!(super::checked_run_window(initial).unwrap(), (start, start));
+            let reversed = direct_sim_window(Some(start - 1.0), Some(start), None);
+            assert!(super::checked_run_window(reversed).is_err());
+        }
+        for end in [f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+            assert!(super::checked_run_window((0.0, end)).is_err());
+        }
+    }
 
     #[test]
     fn the_window_follows_the_experiment_unless_overridden() {

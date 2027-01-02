@@ -9,4 +9,12 @@ protected
 equation
   heading = radiansPerDegree*bearing;
   incident = {speed*sin(heading), speed*cos(heading), 0};
+  annotation(Documentation(info="<html>
+<p>Supply the direction the water travels, in degrees clockwise from true north. At zero
+degrees all speed goes into the north component. At 90 degrees it goes east. The
+vertical component is always zero.</p>
+<p>If starting with an angle in radians from east toward north, as in
+<a href=\"modelica://Rumoca.Weather.Sample\">Sample</a>, convert it to degrees and
+subtract it from 90.</p>
+</html>"));
 end CurrentCondition;

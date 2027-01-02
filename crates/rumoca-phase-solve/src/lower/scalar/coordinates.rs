@@ -21,12 +21,12 @@ struct CoordinateExtent {
 
 /// Whether binary64 holds `value` exactly.
 pub(in crate::lower) fn integer_is_exact_binary64(value: i64) -> bool {
-    value.unsigned_abs() <= 1 << 53
+    value as f64 as i128 == i128::from(value)
 }
 
 /// The Real value of an Integer, refused when binary64 cannot hold it exactly:
-/// scalar row programs store every coordinate as binary64, so an Integer
-/// beyond 2^53 would otherwise round silently.
+/// scalar row programs store every coordinate as binary64. Some Integers
+/// above 2^53 are representable; admit those by exact round trip.
 pub(super) fn integer_as_real(value: i64, span: Span) -> Result<f64, LowerError> {
     if !integer_is_exact_binary64(value) {
         return Err(LowerError::unsupported(

@@ -1,6 +1,9 @@
 mod json;
 mod targets;
 
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,19 +16,22 @@ use crate::parse::{parse_files_parallel_lenient, parse_source_to_ast};
 
 pub use json::{
     codegen_config_from_json, codegen_config_to_json, parse_fallback_simulation,
-    parse_views_payload, scenario_config_full_to_json, scenario_config_response,
-    scenario_config_text_from_json, simulation_override_from_json, simulation_preset_to_json,
-    simulation_settings_to_json, source_roots_from_json, source_roots_to_json,
-    visualization_views_to_json,
+    parse_views_payload, scenario_config_full_to_json, scenario_config_full_to_json_for_path,
+    scenario_config_response, scenario_config_response_for_path, scenario_config_text_from_json,
+    simulation_override_from_json, simulation_preset_to_json, simulation_settings_to_json,
+    source_roots_from_json, source_roots_to_json, visualization_views_to_json,
 };
 pub use targets::resolve_scenario_codegen_target;
 
-const RUMOCA_TASK_FILE_VERSION: &str = "1";
+pub use rumoca_core::scenario_config::{RumocaTaskMarker, ScenarioTask};
 
 #[derive(Debug, Clone, Default)]
 pub struct ScenarioConfig {
     workspace_root: PathBuf,
-    configs: IndexMap<String, ColocatedModelConfig>,
+    configs: IndexMap<PathBuf, ColocatedModelConfig>,
+    /// Unindexed documents still occupy their paths, even in a virtual workspace.
+    unindexed: IndexSet<PathBuf>,
+    workspace_declarations: Vec<String>,
     /// In-memory `model name -> .mo source path` map. `Some` only when the
     /// config was built from an in-memory file set (e.g. the browser editor,
     /// which has no real filesystem); `None` means resolve model sources from
@@ -35,46 +41,23 @@ pub struct ScenarioConfig {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
 pub struct ScenarioConfigFile {
     /// `[rumoca]` marker section: authoritative task-file declaration.
     pub rumoca: RumocaTaskMarker,
+    #[serde(default)]
     pub source_roots: Vec<String>,
+    #[serde(default)]
     pub model: ModelConfig,
+    #[serde(default)]
     pub sim: SimulationModelOverride,
+    #[serde(default)]
     pub parameters: IndexMap<String, f64>,
+    #[serde(default)]
     pub codegen: CodegenConfig,
+    #[serde(default)]
     pub plot: PlotModelConfig,
+    #[serde(default)]
     pub viewer: ScenarioViewerConfig,
-}
-
-/// `[rumoca]` marker section identifying a Rumoca task file. The filename
-/// convention (`rumoca-scenario.toml` / `rumoca-scenario.<profile>.toml`) is the discovery hook; this
-/// section is the authoritative declaration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RumocaTaskMarker {
-    /// Task-file schema version (currently `"1"`).
-    pub version: String,
-    /// Declared task kind.
-    pub task: ScenarioTask,
-}
-
-impl Default for RumocaTaskMarker {
-    fn default() -> Self {
-        Self {
-            version: RUMOCA_TASK_FILE_VERSION.to_string(),
-            task: ScenarioTask::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScenarioTask {
-    #[default]
-    Simulate,
-    Codegen,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -168,6 +151,8 @@ pub struct ScenarioSimulationSnapshot {
     pub effective: EffectiveSimulationConfig,
     pub scenario_path: Option<String>,
     pub diagnostics: Vec<String>,
+    #[serde(default)]
+    pub parameter_overrides: IndexMap<String, f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +203,7 @@ pub struct PlotViewConfig {
 #[derive(Debug, Clone)]
 pub(crate) struct ColocatedModelConfig {
     path: PathBuf,
+    model_name: String,
     data: ScenarioConfigFile,
     /// Original on-load file text, used to merge managed keys into a write
     /// while preserving any unmanaged keys. Empty for configs created in
@@ -236,10 +222,40 @@ impl ScenarioConfig {
     }
 
     pub fn load_or_default(workspace_root: &Path) -> Result<Self> {
+        Self::read_workspace(workspace_root, false)
+    }
+
+    /// Build the editor's exclusion catalogue in the same directory traversal
+    /// as scenario discovery. It never adds roots to a selected source set.
+    pub fn load_for_editor(workspace_root: &Path) -> Result<Self> {
+        Self::read_workspace(workspace_root, true)
+    }
+
+    pub fn workspace_declarations(&self) -> &[String] {
+        &self.workspace_declarations
+    }
+
+    fn read_workspace(workspace_root: &Path, editor: bool) -> Result<Self> {
+        use crate::workspace_config::{
+            collect_workspace_declarations, is_workspace_config_filename,
+        };
         let mut read_diagnostics = Vec::new();
+        let mut declarations = IndexSet::new();
         let mut config_texts = Vec::new();
-        for path in collect_workspace_scenario_files(workspace_root)? {
+        for path in collect_workspace_config_files(workspace_root, editor)? {
             match fs::read_to_string(&path) {
+                Ok(text)
+                    if path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(is_workspace_config_filename) =>
+                {
+                    collect_workspace_declarations(
+                        path.parent().unwrap_or(workspace_root),
+                        &text,
+                        &mut declarations,
+                    );
+                }
                 Ok(text) => config_texts.push((path, text)),
                 Err(error) => read_diagnostics.push(format!(
                     "Failed to read config '{}': {error}",
@@ -249,6 +265,7 @@ impl ScenarioConfig {
         }
         // Disk mode: model sources are resolved from disk on demand.
         let mut config = Self::from_config_texts(workspace_root, config_texts, None);
+        config.workspace_declarations = declarations.into_iter().collect();
         config.diagnostics.splice(0..0, read_diagnostics);
         Ok(config)
     }
@@ -285,41 +302,29 @@ impl ScenarioConfig {
         model_source_files: Option<IndexMap<String, PathBuf>>,
     ) -> Self {
         let mut diagnostics = Vec::new();
-        let mut configs = IndexMap::<String, ColocatedModelConfig>::new();
+        let mut configs = IndexMap::<PathBuf, ColocatedModelConfig>::new();
+        let mut unindexed = IndexSet::new();
         for (path, text) in config_texts {
-            if !text_looks_like_rumoca_scenario_config(&text) {
-                continue;
-            }
-            let raw = match toml::from_str::<toml::Value>(&text) {
-                Ok(raw) => raw,
-                Err(error) => {
-                    diagnostics.push(format!(
-                        "Failed to parse TOML config '{}': {error}",
-                        path.display()
-                    ));
-                    continue;
-                }
-            };
-            if !looks_like_rumoca_scenario_config(&raw) {
-                continue;
-            }
-            let data = match toml::from_str::<ScenarioConfigFile>(&text) {
+            let data = match parse_scenario_config_file(&text) {
                 Ok(data) => data,
                 Err(error) => {
+                    unindexed.insert(path.clone());
                     diagnostics.push(format!(
-                        "Failed to parse config '{}': {error}",
+                        "Failed to parse TOML config '{}': {error:#}",
                         path.display()
                     ));
                     continue;
                 }
             };
             let Some(model_name) = configured_model_name(&data, &path) else {
+                unindexed.insert(path);
                 continue;
             };
             configs.insert(
-                scenario_config_key(&model_name, data.rumoca.task),
+                path.clone(),
                 ColocatedModelConfig {
                     path,
+                    model_name,
                     data,
                     raw_text: text,
                 },
@@ -328,42 +333,81 @@ impl ScenarioConfig {
         Self {
             workspace_root: workspace_root.to_path_buf(),
             configs,
+            unindexed,
+            workspace_declarations: Vec::new(),
             model_source_files,
             diagnostics,
         }
     }
 
-    fn config_for_task(&self, model: &str, task: ScenarioTask) -> Option<&ColocatedModelConfig> {
-        self.configs.get(&scenario_config_key(model, task))
+    /// Legacy model-only APIs may discover one profile, never choose among
+    /// multiple valid paths. Run/authoring flows with a selected file use its path.
+    fn find_unique_path(&self, model: &str, task: ScenarioTask) -> Result<Option<PathBuf>> {
+        let mut matches = self
+            .configs
+            .values()
+            .filter(|config| config.model_name == model && config.data.rumoca.task == task);
+        let Some(first) = matches.next() else {
+            return Ok(None);
+        };
+        if let Some(second) = matches.next() {
+            return Err(anyhow!(
+                "ambiguous scenario for {model}: '{}' and '{}'; select the scenario path",
+                first.path.display(),
+                second.path.display()
+            ));
+        }
+        Ok(Some(first.path.clone()))
+    }
+
+    fn config_for_task(
+        &self,
+        model: &str,
+        task: ScenarioTask,
+    ) -> Result<Option<&ColocatedModelConfig>> {
+        Ok(self
+            .find_unique_path(model, task)?
+            .and_then(|path| self.configs.get(&path)))
     }
 
     fn config_for_task_mut(
         &mut self,
         model: &str,
         task: ScenarioTask,
-    ) -> Option<&mut ColocatedModelConfig> {
-        self.configs.get_mut(&scenario_config_key(model, task))
+    ) -> Result<Option<&mut ColocatedModelConfig>> {
+        let path = self.find_unique_path(model, task)?;
+        Ok(path.and_then(|path| self.configs.get_mut(&path)))
     }
 
     fn ensure_config_for_task(
         &mut self,
         model: &str,
         task: ScenarioTask,
-    ) -> &mut ColocatedModelConfig {
-        let key = scenario_config_key(model, task);
-        let path = match self.configs.get(&key) {
-            Some(config) => config.path.clone(),
-            None => self.default_config_path_for_model_task(model, task),
+    ) -> Result<&mut ColocatedModelConfig> {
+        let path = match self.find_unique_path(model, task)? {
+            Some(path) => path,
+            None => {
+                let path = self.default_config_path_for_model_task(model, task);
+                if self.configs.contains_key(&path)
+                    || self.unindexed.contains(&path)
+                    || path.exists() && self.model_source_files.is_none()
+                {
+                    return Err(anyhow!(
+                        "default scenario path already exists: {}",
+                        path.display()
+                    ));
+                }
+                path
+            }
         };
-        self.configs
-            .entry(key)
+        Ok(self
+            .configs
+            .entry(path.clone())
             .or_insert_with(|| ColocatedModelConfig {
                 path,
+                model_name: model.to_string(),
                 data: ScenarioConfigFile {
-                    rumoca: RumocaTaskMarker {
-                        task,
-                        ..RumocaTaskMarker::default()
-                    },
+                    rumoca: RumocaTaskMarker::new(task),
                     model: ModelConfig {
                         name: Some(model.to_string()),
                         file: None,
@@ -371,7 +415,7 @@ impl ScenarioConfig {
                     ..ScenarioConfigFile::default()
                 },
                 raw_text: String::new(),
-            })
+            }))
     }
 
     pub fn compute_write_for_model_task(
@@ -379,10 +423,26 @@ impl ScenarioConfig {
         model: &str,
         task: ScenarioTask,
     ) -> Option<Result<(PathBuf, String)>> {
-        self.config_for_task(model, task).map(|config| {
-            render_config_text(&config.raw_text, &config.data)
-                .map(|text| (config.path.clone(), text))
-        })
+        match self.config_for_task(model, task) {
+            Err(error) => Some(Err(error)),
+            Ok(Some(config)) => Some(
+                render_config_text(&config.raw_text, &config.data)
+                    .map(|text| (config.path.clone(), text)),
+            ),
+            Ok(None) => None,
+        }
+    }
+
+    fn save_model_task(&self, model: &str, task: ScenarioTask) -> Result<()> {
+        if let Some(write) = self.compute_write_for_model_task(model, task) {
+            let (path, text) = write?;
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("create {}", parent.display()))?;
+            }
+            fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+        }
+        Ok(())
     }
 
     pub fn save(&self) -> Result<()> {
@@ -415,15 +475,21 @@ impl ScenarioConfig {
         self.compute_write_for_model_task(model, ScenarioTask::Simulate)
     }
 
-    pub fn model_override(&self, model: &str) -> Option<&SimulationModelOverride> {
-        self.config_for_task(model, ScenarioTask::Simulate)
-            .map(|config| &config.data.sim)
+    pub fn model_override(&self, model: &str) -> Result<Option<&SimulationModelOverride>> {
+        Ok(self
+            .config_for_task(model, ScenarioTask::Simulate)?
+            .map(|config| &config.data.sim))
     }
 
-    pub fn set_model_override(&mut self, model: &str, model_override: SimulationModelOverride) {
-        let entry = self.ensure_config_for_task(model, ScenarioTask::Simulate);
+    pub fn set_model_override(
+        &mut self,
+        model: &str,
+        model_override: SimulationModelOverride,
+    ) -> Result<()> {
+        let entry = self.ensure_config_for_task(model, ScenarioTask::Simulate)?;
         entry.data.model.name = Some(model.to_string());
         entry.data.sim = model_override;
+        Ok(())
     }
 
     /// Normalize and set a model's simulation preset (solver/dt/t_end). Shared
@@ -433,52 +499,62 @@ impl ScenarioConfig {
         &mut self,
         model: &str,
         mut model_override: SimulationModelOverride,
-    ) {
-        model_override.solver = normalize_solver_opt(model_override.solver);
-        model_override.dt = normalize_dt_opt(model_override.dt);
-        model_override.atol = normalize_positive_f64_opt(model_override.atol);
-        model_override.rtol = normalize_positive_f64_opt(model_override.rtol);
-        if !model_override
-            .t_end
-            .map(|value| value.is_finite() && value > 0.0)
-            .unwrap_or(true)
-        {
-            model_override.t_end = None;
-        }
-        self.set_model_override(model, model_override);
+    ) -> Result<()> {
+        rumoca_core::scenario_config::validate_scenario_sim_numbers(
+            model_override.t_end,
+            model_override.dt,
+            model_override.atol,
+            model_override.rtol,
+        )
+        .map_err(anyhow::Error::msg)?;
+        model_override.solver = model_override
+            .solver
+            .as_deref()
+            .map(rumoca_core::canonical_solver_name)
+            .transpose()?
+            .map(str::to_owned);
+        self.set_model_override(model, model_override)
     }
 
     /// Set the plot/visualization views for a model, creating a colocated
     /// config entry if necessary. In-memory analogue of
     /// [`write_plot_views_for_model`].
-    pub fn set_plot_views(&mut self, model: &str, mut views: Vec<PlotViewConfig>) {
+    pub fn set_plot_views(&mut self, model: &str, mut views: Vec<PlotViewConfig>) -> Result<()> {
         normalize_plot_views(&mut views);
-        let entry = self.ensure_config_for_task(model, ScenarioTask::Simulate);
+        let entry = self.ensure_config_for_task(model, ScenarioTask::Simulate)?;
         entry.data.model.name = Some(model.to_string());
         entry.data.plot.views = views;
+        Ok(())
     }
 
     /// `[codegen]` target settings configured for a model (empty when none).
-    pub fn codegen_config_for_model(&self, model: &str) -> CodegenConfig {
-        self.config_for_task(model, ScenarioTask::Codegen)
+    pub fn codegen_config_for_model(&self, model: &str) -> Result<CodegenConfig> {
+        Ok(self
+            .config_for_task(model, ScenarioTask::Codegen)?
             .map(|config| config.data.codegen.clone())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
-    pub fn source_roots_for_model_task(&self, model: &str, task: ScenarioTask) -> Vec<String> {
-        self.config_for_task(model, task)
+    pub fn source_roots_for_model_task(
+        &self,
+        model: &str,
+        task: ScenarioTask,
+    ) -> Result<Vec<String>> {
+        Ok(self
+            .config_for_task(model, task)?
             .map(|config| config.data.source_roots.clone())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     /// Set a model's `[codegen]` section, creating a colocated scenario if
     /// necessary. This mirrors the simulation and visualization model-scoped
     /// writers so editors do not need a separate codegen settings store.
-    pub fn set_codegen_config(&mut self, model: &str, mut codegen: CodegenConfig) {
+    pub fn set_codegen_config(&mut self, model: &str, mut codegen: CodegenConfig) -> Result<()> {
         normalize_codegen_config(&mut codegen);
-        let entry = self.ensure_config_for_task(model, ScenarioTask::Codegen);
+        let entry = self.ensure_config_for_task(model, ScenarioTask::Codegen)?;
         entry.data.model.name = Some(model.to_string());
         entry.data.codegen = codegen;
+        Ok(())
     }
 
     pub fn set_source_roots_for_task(
@@ -486,19 +562,20 @@ impl ScenarioConfig {
         model: &str,
         task: ScenarioTask,
         source_roots: Vec<String>,
-    ) {
-        let entry = self.ensure_config_for_task(model, task);
+    ) -> Result<()> {
+        let entry = self.ensure_config_for_task(model, task)?;
         entry.data.model.name = Some(model.to_string());
         entry.data.source_roots = normalize_string_list(source_roots);
+        Ok(())
     }
 
-    pub fn remove_model_override(&mut self, model: &str) -> bool {
-        let Some(config) = self.config_for_task_mut(model, ScenarioTask::Simulate) else {
-            return false;
+    pub fn remove_model_override(&mut self, model: &str) -> Result<bool> {
+        let Some(config) = self.config_for_task_mut(model, ScenarioTask::Simulate)? else {
+            return Ok(false);
         };
         let changed = !simulation_model_override_is_empty(&config.data.sim);
         config.data.sim = SimulationModelOverride::default();
-        changed
+        Ok(changed)
     }
 
     pub fn defaults_with_fallback(
@@ -512,12 +589,34 @@ impl ScenarioConfig {
         &self,
         model: &str,
         fallback: &EffectiveSimulationConfig,
-    ) -> EffectiveSimulationConfig {
+    ) -> Result<EffectiveSimulationConfig> {
         let mut effective = self.defaults_with_fallback(fallback);
-        if let Some(config) = self.config_for_task(model, ScenarioTask::Simulate) {
+        if let Some(config) = self.config_for_task(model, ScenarioTask::Simulate)? {
             apply_model_config(&self.workspace_root, &mut effective, config);
         }
-        effective
+        Ok(effective)
+    }
+
+    /// A model-only editor request cannot choose between named profiles or
+    /// borrow the preset of a same-named model in another document.
+    pub fn simulation_roots_for_document(&self, model: &str, focus: &Path) -> Result<Vec<String>> {
+        let Some(config) = self.config_for_task(model, ScenarioTask::Simulate)? else {
+            return Ok(Vec::new());
+        };
+        let base = config.path.parent().unwrap_or(&self.workspace_root);
+        let key =
+            |path: &Path| crate::source_root_discovery::canonical_path_key(&path.to_string_lossy());
+        let applies = match &config.data.model.file {
+            Some(file) => key(&base.join(file)) == key(focus),
+            None => focus
+                .parent()
+                .is_some_and(|parent| key(parent) == key(base)),
+        };
+        Ok(if applies {
+            scenario_source_root_paths_for_file(&config.path, &config.data)
+        } else {
+            Vec::new()
+        })
     }
 
     pub fn resolve_all_source_root_paths(&self) -> Vec<String> {
@@ -539,27 +638,37 @@ impl ScenarioConfig {
         &self,
         model: &str,
         fallback: &EffectiveSimulationConfig,
+    ) -> Result<ScenarioSimulationSnapshot> {
+        let config = self.config_for_task(model, ScenarioTask::Simulate)?;
+        Ok(self.snapshot_for_config(config, fallback))
+    }
+
+    fn snapshot_for_config(
+        &self,
+        config: Option<&ColocatedModelConfig>,
+        fallback: &EffectiveSimulationConfig,
     ) -> ScenarioSimulationSnapshot {
         let defaults = self.defaults_with_fallback(fallback);
-        let effective = self.effective_for_model(model, fallback);
-        let preset = self
-            .config_for_task(model, ScenarioTask::Simulate)
-            .and_then(|config| {
-                if simulation_model_override_is_empty(&config.data.sim) {
-                    None
-                } else {
-                    Some(preset_from_override(&config.data.sim, &defaults))
-                }
-            });
-        let scenario_path = self
-            .config_for_task(model, ScenarioTask::Simulate)
-            .map(|config| self.workspace_relative_path(&config.path));
+        let mut effective = defaults.clone();
+        if let Some(config) = config {
+            apply_model_config(&self.workspace_root, &mut effective, config);
+        }
+        let preset = config.and_then(|config| {
+            if simulation_model_override_is_empty(&config.data.sim) {
+                None
+            } else {
+                Some(preset_from_override(&config.data.sim, &defaults))
+            }
+        });
         ScenarioSimulationSnapshot {
             preset,
             defaults,
             effective,
-            scenario_path,
+            scenario_path: config.map(|config| self.workspace_relative_path(&config.path)),
             diagnostics: self.diagnostics.clone(),
+            parameter_overrides: config
+                .map(|config| config.data.parameters.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -573,10 +682,7 @@ impl ScenarioConfig {
             .model_source_file_for_model(model)
             .map(|source_file| relative_model_file_path(path.parent(), &source_file));
         let data = ScenarioConfigFile {
-            rumoca: RumocaTaskMarker {
-                task,
-                ..RumocaTaskMarker::default()
-            },
+            rumoca: RumocaTaskMarker::new(task),
             model: ModelConfig {
                 name: Some(model.to_string()),
                 file: model_file,
@@ -589,10 +695,11 @@ impl ScenarioConfig {
 
     /// Plot/visualization views configured for a model (empty when none).
     /// In-memory analogue of [`load_plot_views_for_model`].
-    pub fn plot_views_for_model(&self, model: &str) -> Vec<PlotViewConfig> {
-        self.config_for_task(model, ScenarioTask::Simulate)
+    pub fn plot_views_for_model(&self, model: &str) -> Result<Vec<PlotViewConfig>> {
+        Ok(self
+            .config_for_task(model, ScenarioTask::Simulate)?
             .map(|config| config.data.plot.views.clone())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     fn default_config_path_for_model_task(&self, model: &str, task: ScenarioTask) -> PathBuf {
@@ -638,14 +745,6 @@ pub fn is_rumoca_task_filename(name: &str) -> bool {
         || (name.starts_with("rumoca-scenario.") && name.ends_with(".toml"))
 }
 
-fn scenario_config_key(model: &str, task: ScenarioTask) -> String {
-    let task = match task {
-        ScenarioTask::Simulate => "simulate",
-        ScenarioTask::Codegen => "codegen",
-    };
-    format!("{task}\u{0}{model}")
-}
-
 fn default_scenario_file_name(stem: &str, task: ScenarioTask) -> String {
     let stem = sanitize_identifier(stem);
     match task {
@@ -685,14 +784,10 @@ fn relative_model_file_path(base_dir: Option<&Path>, model_file: &Path) -> Strin
     }
 }
 
-fn text_looks_like_rumoca_scenario_config(text: &str) -> bool {
-    text.contains("[rumoca]")
-}
-
 fn looks_like_rumoca_scenario_config(value: &toml::Value) -> bool {
     value
         .as_table()
-        .is_some_and(|table| table.contains_key("rumoca"))
+        .is_some_and(|table| table.get("rumoca").is_some_and(toml::Value::is_table))
 }
 
 /// Parse a single `rumoca-scenario*.toml` file's contents into a
@@ -707,9 +802,113 @@ pub fn parse_scenario_config_file(text: &str) -> Result<ScenarioConfigFile> {
             "not a Rumoca task file: missing required `[rumoca]` marker"
         ));
     }
-    parsed
+    let config = parsed
         .try_into::<ScenarioConfigFile>()
-        .context("failed to decode scenario config file")
+        .map_err(|error| anyhow!("failed to decode scenario config file: {error}"))?;
+    rumoca_core::scenario_config::validate_scenario_sim_numbers(
+        config.sim.t_end,
+        config.sim.dt,
+        config.sim.atol,
+        config.sim.rtol,
+    )
+    .map_err(anyhow::Error::msg)?;
+    if let Some(solver) = &config.sim.solver {
+        rumoca_core::canonical_solver_name(solver)?;
+    }
+    if config.parameters.values().any(|value| !value.is_finite()) {
+        return Err(anyhow!("[parameters] values must be finite"));
+    }
+    Ok(config)
+}
+
+/// Named profiles are distinct logical output owners, even when model and
+/// target are identical. Preserve the exact filename stem rather than a lossy
+/// sanitized model name; the containing directory supplies colocation.
+pub fn default_scenario_codegen_output_dir(path: &Path) -> Result<String> {
+    let stem = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .filter(|_| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_rumoca_task_filename)
+        })
+        .ok_or_else(|| anyhow!("invalid scenario filename: {}", path.display()))?;
+    Ok(format!("{stem}_out"))
+}
+
+pub fn scenario_codegen_output_path(path: &Path, config: &ScenarioConfigFile) -> Result<PathBuf> {
+    let base = path.parent().unwrap_or(Path::new("."));
+    let raw = config
+        .codegen
+        .output_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let output = raw
+        .map(PathBuf::from)
+        .unwrap_or(PathBuf::from(default_scenario_codegen_output_dir(path)?));
+    Ok(if output.is_absolute() {
+        output
+    } else {
+        base.join(output)
+    })
+}
+
+/// Resolved roots of a validated selected scenario, relative to its own file.
+pub fn scenario_source_root_paths_for_file(
+    path: &Path,
+    config: &ScenarioConfigFile,
+) -> Vec<String> {
+    let base = path.parent().unwrap_or(Path::new("."));
+    let mut seen = IndexSet::new();
+    let mut paths = Vec::new();
+    for root in config
+        .source_roots
+        .iter()
+        .chain(config.sim.source_root_overrides.iter())
+    {
+        push_resolved_path(base, root, &mut seen, &mut paths);
+    }
+    paths
+}
+
+impl ScenarioConfigFile {
+    /// Bind a simulation request to the task and model in these exact bytes.
+    pub fn parse_selected_simulation(path: &Path, text: &str, model: &str) -> Result<Self> {
+        let data = parse_scenario_config_file(text)?;
+        if data.rumoca.task != ScenarioTask::Simulate {
+            return Err(anyhow!("selected scenario is not a simulation task"));
+        }
+        if configured_model_name(&data, path).as_deref() != Some(model) {
+            return Err(anyhow!(
+                "selected scenario does not declare model '{model}'"
+            ));
+        }
+        Ok(data)
+    }
+}
+
+/// Resolve the selected scenario rather than looking up a model's preferred profile.
+pub fn simulation_snapshot_for_scenario(
+    workspace_root: &Path,
+    path: &Path,
+    text: &str,
+    model: &str,
+    fallback: &EffectiveSimulationConfig,
+) -> Result<ScenarioSimulationSnapshot> {
+    let data = ScenarioConfigFile::parse_selected_simulation(path, text, model)?;
+    let config = ColocatedModelConfig {
+        path: path.to_path_buf(),
+        model_name: model.to_string(),
+        data,
+        raw_text: text.to_string(),
+    };
+    let scenario = ScenarioConfig {
+        workspace_root: workspace_root.to_path_buf(),
+        ..Default::default()
+    };
+    Ok(scenario.snapshot_for_config(Some(&config), fallback))
 }
 
 pub fn load_simulation_snapshot_for_model(
@@ -718,7 +917,7 @@ pub fn load_simulation_snapshot_for_model(
     fallback: &EffectiveSimulationConfig,
 ) -> Result<ScenarioSimulationSnapshot> {
     let config = ScenarioConfig::load_or_default(workspace_root)?;
-    Ok(config.simulation_snapshot_for_model(model, fallback))
+    config.simulation_snapshot_for_model(model, fallback)
 }
 
 pub fn write_model_simulation_preset(
@@ -727,14 +926,14 @@ pub fn write_model_simulation_preset(
     model_override: SimulationModelOverride,
 ) -> Result<()> {
     let mut config = ScenarioConfig::load_or_default(workspace_root)?;
-    config.set_model_simulation_preset(model, model_override);
-    config.save()
+    config.set_model_simulation_preset(model, model_override)?;
+    config.save_model_task(model, ScenarioTask::Simulate)
 }
 
 pub fn clear_model_simulation_preset(workspace_root: &Path, model: &str) -> Result<()> {
     let mut config = ScenarioConfig::load_or_default(workspace_root)?;
-    config.remove_model_override(model);
-    config.save()
+    config.remove_model_override(model)?;
+    config.save_model_task(model, ScenarioTask::Simulate)
 }
 
 pub fn load_plot_views_for_model(
@@ -742,7 +941,7 @@ pub fn load_plot_views_for_model(
     model: &str,
 ) -> Result<Vec<PlotViewConfig>> {
     let config = ScenarioConfig::load_or_default(workspace_root)?;
-    Ok(config.plot_views_for_model(model))
+    config.plot_views_for_model(model)
 }
 
 pub fn write_plot_views_for_model(
@@ -751,13 +950,13 @@ pub fn write_plot_views_for_model(
     views: Vec<PlotViewConfig>,
 ) -> Result<()> {
     let mut config = ScenarioConfig::load_or_default(workspace_root)?;
-    config.set_plot_views(model, views);
-    config.save()
+    config.set_plot_views(model, views)?;
+    config.save_model_task(model, ScenarioTask::Simulate)
 }
 
 pub fn load_codegen_config_for_model(workspace_root: &Path, model: &str) -> Result<CodegenConfig> {
     let config = ScenarioConfig::load_or_default(workspace_root)?;
-    Ok(config.codegen_config_for_model(model))
+    config.codegen_config_for_model(model)
 }
 
 pub fn write_codegen_config_for_model(
@@ -766,8 +965,8 @@ pub fn write_codegen_config_for_model(
     codegen: CodegenConfig,
 ) -> Result<()> {
     let mut config = ScenarioConfig::load_or_default(workspace_root)?;
-    config.set_codegen_config(model, codegen);
-    config.save()
+    config.set_codegen_config(model, codegen)?;
+    config.save_model_task(model, ScenarioTask::Codegen)
 }
 
 pub fn load_source_roots_for_model(workspace_root: &Path, model: &str) -> Result<Vec<String>> {
@@ -780,7 +979,7 @@ pub fn load_source_roots_for_model_task(
     task: ScenarioTask,
 ) -> Result<Vec<String>> {
     let config = ScenarioConfig::load_or_default(workspace_root)?;
-    Ok(config.source_roots_for_model_task(model, task))
+    config.source_roots_for_model_task(model, task)
 }
 
 pub fn write_source_roots_for_model(
@@ -798,8 +997,8 @@ pub fn write_source_roots_for_model_task(
     source_roots: Vec<String>,
 ) -> Result<()> {
     let mut config = ScenarioConfig::load_or_default(workspace_root)?;
-    config.set_source_roots_for_task(model, task, source_roots);
-    config.save()
+    config.set_source_roots_for_task(model, task, source_roots)?;
+    config.save_model_task(model, task)
 }
 
 fn configured_model_name(data: &ScenarioConfigFile, path: &Path) -> Option<String> {
@@ -829,7 +1028,7 @@ fn configured_model_name(data: &ScenarioConfigFile, path: &Path) -> Option<Strin
 }
 
 fn apply_model_config(
-    workspace_root: &Path,
+    _workspace_root: &Path,
     effective: &mut EffectiveSimulationConfig,
     config: &ColocatedModelConfig,
 ) {
@@ -853,7 +1052,6 @@ fn apply_model_config(
         effective.output_dir = output_dir.to_string();
     }
 
-    let base = config.path.parent().unwrap_or(workspace_root);
     let mut seen = IndexSet::new();
     let mut paths = Vec::new();
     for existing in &effective.source_root_paths {
@@ -864,11 +1062,10 @@ fn apply_model_config(
             paths.push(existing.clone());
         }
     }
-    for path in &config.data.source_roots {
-        push_resolved_path(base, path, &mut seen, &mut paths);
-    }
-    for path in &sim.source_root_overrides {
-        push_resolved_path(base, path, &mut seen, &mut paths);
+    for path in scenario_source_root_paths_for_file(&config.path, &config.data) {
+        if seen.insert(path.clone()) {
+            paths.push(path);
+        }
     }
     effective.source_root_paths = paths;
 }
@@ -915,7 +1112,7 @@ fn preset_from_override(
     }
 }
 
-fn collect_workspace_scenario_files(workspace_root: &Path) -> Result<Vec<PathBuf>> {
+fn collect_workspace_config_files(workspace_root: &Path, editor: bool) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut stack = vec![workspace_root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -934,7 +1131,11 @@ fn collect_workspace_scenario_files(workspace_root: &Path) -> Result<Vec<PathBuf
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(is_rumoca_task_filename)
+                    .is_some_and(|name| {
+                        is_rumoca_task_filename(name)
+                            || (editor
+                                && crate::workspace_config::is_workspace_config_filename(name))
+                    })
             {
                 files.push(path);
             }
@@ -948,7 +1149,7 @@ fn collect_workspace_scenario_files(workspace_root: &Path) -> Result<Vec<PathBuf
 /// text (preserving any unmanaged keys). Pure: no filesystem access.
 fn render_config_text(existing_raw: &str, data: &ScenarioConfigFile) -> Result<String> {
     let mut value = toml::from_str::<toml::Value>(existing_raw)
-        .unwrap_or_else(|_| toml::Value::Table(Default::default()));
+        .context("cannot edit malformed scenario TOML")?;
     merge_config_value(&mut value, data)?;
     toml::to_string_pretty(&value).context("serialize scenario config")
 }
@@ -976,13 +1177,12 @@ fn merge_config_value(value: &mut toml::Value, data: &ScenarioConfigFile) -> Res
     // authoritative.
     root.remove("version");
     root.remove("task");
-    let mut marker = toml::value::Table::new();
-    marker.insert(
-        "version".to_string(),
-        toml::Value::String(data.rumoca.version.clone()),
-    );
-    marker.insert("task".to_string(), toml::Value::try_from(data.rumoca.task)?);
-    root.insert("rumoca".to_string(), toml::Value::Table(marker));
+    data.rumoca.validate().map_err(anyhow::Error::msg)?;
+    let marker = root
+        .entry("rumoca")
+        .or_insert_with(|| toml::Value::Table(Default::default()));
+    let current = toml::Table::try_from(&data.rumoca)?;
+    ensure_table(marker)?.extend(current);
     if data.source_roots.is_empty() {
         root.remove("source_roots");
     } else {
@@ -1279,11 +1479,9 @@ fn push_resolved_path(
         return;
     }
     let resolved = resolve_path(base, trimmed);
-    let key = fs::canonicalize(&resolved)
-        .map(|value| value.to_string_lossy().to_string())
-        .unwrap_or_else(|_| resolved.to_string_lossy().to_string());
-    if seen.insert(key) {
-        output.push(resolved.to_string_lossy().to_string());
+    let key = crate::workspace_config::canonical_display_path(&resolved);
+    if seen.insert(key.clone()) {
+        output.push(key);
     }
 }
 
@@ -1371,6 +1569,3 @@ fn normalize_dt_opt(raw: Option<f64>) -> Option<f64> {
 fn normalize_positive_f64_opt(raw: Option<f64>) -> Option<f64> {
     raw.filter(|value| value.is_finite() && *value > 0.0)
 }
-
-#[cfg(test)]
-mod tests;

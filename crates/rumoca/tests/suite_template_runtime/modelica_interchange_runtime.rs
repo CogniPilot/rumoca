@@ -59,6 +59,226 @@ fn targets_round_trip_through_the_compiler() {
     }
 }
 
+/// MLS §2.3.1. A qualified class can have quoted components even after
+/// the target has replaced the separator in its artifact stem.
+#[test]
+fn artifact_stem_round_trips_as_one_modelica_identifier() {
+    let model = Compiler::new()
+        .model("Smoke")
+        .compile_str(SMOKE_SOURCE, "Smoke.mo")
+        .expect("input model");
+    let first = render_target_files(&model, "Smoke", "base-modelica", None).expect("first Base");
+    let source = &first[0];
+    let qualified = "'Smoke'.'Smoke'";
+    let reentered = Compiler::new()
+        .model(qualified)
+        .compile_str(&source.content, &source.path)
+        .expect("re-enter first Base output");
+    let root = r"'\'Smoke\'_\'Smoke\''";
+    for target in ["flat-modelica", "base-modelica"] {
+        let files = render_target_files(&reentered, qualified, target, None).expect("re-export");
+        assert_eq!(files.len(), 1);
+        let class = if target == "base-modelica" {
+            format!("{root}.{root}")
+        } else {
+            root.to_owned()
+        };
+        if target == "flat-modelica" {
+            assert_eq!(flat_modelica(&class, &files[0].content), files[0].content);
+        }
+        Compiler::new()
+            .model(&class)
+            .compile_str(&files[0].content, &files[0].path)
+            .unwrap_or_else(|err| panic!("{target}: {err:#}\n{}", files[0].content));
+    }
+}
+
+/// MLS §11.2.2.3 and §11.2.4. Dropping an unused index can silently
+/// change the iteration count even when the exported function recompiles.
+#[test]
+fn multiple_iterators_preserve_nested_ranges_and_exit_scope() {
+    let source = r#"
+model Loops
+  function count
+    input Real x;
+    output Real y;
+  algorithm
+    y := 0;
+    for i in 1:2, j in 1:3 loop
+      y := y + x;
+    end for;
+    for i in 1:3, j in 1:i loop
+      if j == 2 then break; end if;
+      if x < 0 then return; end if;
+      y := y + j;
+    end for;
+  end count;
+  Real z = count(time);
+end Loops;
+"#;
+    let nested = source
+        .replace(", j in", " loop for j in")
+        .replace("end for;", "end for; end for;");
+    let render = |text: &str, target: &str| {
+        let input = Compiler::new()
+            .model("Loops")
+            .compile_str(text, "Loops.mo")
+            .expect("valid function with ordered loop indices");
+        let mut files = render_target_files(&input, "Loops", target, None).expect("render");
+        assert_eq!(files.len(), 1);
+        files.pop().expect("one file")
+    };
+    for target in ["flat-modelica", "base-modelica"] {
+        let file = render(source, target);
+        assert_eq!(file.content, render(&nested, target).content);
+        let output = Compiler::new()
+            .model(&rendered_class(target, "Loops"))
+            .compile_str(&file.content, &file.path)
+            .unwrap_or_else(|err| panic!("{target}: {err:#}\n{}", file.content));
+        let function = output.flat.functions.values().next().expect("count");
+        assert_eq!(function.body.len(), 3);
+        for statement in &function.body[1..] {
+            let rumoca_core::Statement::For {
+                indices, equations, ..
+            } = statement
+            else {
+                panic!("expected an outer loop")
+            };
+            assert_eq!(indices[0].ident, "i");
+            let rumoca_core::Statement::For { indices, .. } = &equations[0] else {
+                panic!("expected a nested loop")
+            };
+            assert_eq!(indices[0].ident, "j");
+        }
+    }
+}
+
+/// MLS §4.9.5 makes the literal order part of the type. A short name alone
+/// cannot tell apart these two declarations, and an alias adds no third type.
+#[test]
+fn enum_owners_and_ordinals_round_trip_in_both_source_targets() {
+    let source = r#"
+package Palette
+  package Inner
+    type Hue = enumeration(blue,red);
+  end Inner;
+end Palette;
+model Evidence
+  type Hue = enumeration(red, 'dark.blue', blue);
+  type Shade = Hue;
+  function red
+    input Palette.Inner.Hue tint;
+    output Real y;
+  algorithm
+    y := if tint == Palette.Inner.Hue.red then 1 else 0;
+  end red;
+  parameter Hue a = Hue.'dark.blue';
+  parameter Shade b = Shade.blue;
+  parameter Palette.Inner.Hue c = Palette.Inner.Hue.blue;
+  Real x(start=1.0);
+equation
+  der(x) = -x + (if a == Hue.blue then red(c) else 0);
+end Evidence;
+"#;
+    let input = Compiler::new()
+        .model("Evidence")
+        .compile_str(source, "Evidence.mo")
+        .expect("valid enumeration declarations");
+    for target in ["flat-modelica", "base-modelica"] {
+        let files = render_target_files(&input, "Evidence", target, None).expect("render");
+        let [file] = files.as_slice() else {
+            panic!("one standalone file per target")
+        };
+        let output = Compiler::new()
+            .model(&rendered_class(target, "Evidence"))
+            .compile_str(&file.content, &file.path)
+            .unwrap_or_else(|e| panic!("{target}: {e:#}\n{}", file.content));
+        let flat = &output.flat;
+        let owner = |name: &str| {
+            let var = &flat.variables[&rumoca_core::VarName::new(name)];
+            flat.effective_types[&var.type_id].canonical_type()
+        };
+        assert_eq!(flat.enumeration_declarations.len(), 2);
+        assert_eq!(owner("a"), owner("b"));
+        assert_ne!(owner("a"), owner("c"));
+        assert_eq!(
+            flat.enumeration_declarations[&owner("a")].literals,
+            ["red", "'dark.blue'", "blue"]
+        );
+        assert_eq!(
+            flat.enumeration_declarations[&owner("c")].literals,
+            ["blue", "red"]
+        );
+        assert!(file.content.contains("Hue.'dark.blue'"));
+        assert!(file.content.contains("'Palette.Inner.Hue'.red"));
+        if target == "flat-modelica" {
+            assert_eq!(flat_modelica("Evidence", &file.content), file.content);
+        }
+    }
+}
+
+#[test]
+fn enum_references_survive_function_component_shadowing() {
+    let source = r#"
+package Palette
+  type Hue=enumeration(blue,red);
+end Palette;
+model FnShadow
+  function f
+    input Real 'Palette.Hue';
+    input Palette.Hue y;
+    output Real v;
+  algorithm
+    v:=if y == Palette.Hue.red then 'Palette.Hue' else 0;
+  end f;
+  parameter Palette.Hue tone=Palette.Hue.red;
+  Real x=f(time,tone);
+end FnShadow;
+"#;
+    let input = Compiler::new()
+        .model("FnShadow")
+        .compile_str(source, "FnShadow.mo")
+        .expect("a qualified type and a quoted component are distinct");
+    for target in ["flat-modelica", "base-modelica"] {
+        let files = render_target_files(&input, "FnShadow", target, None).expect("render");
+        let text = &files[0].content;
+        assert!(text.contains("input Real 'Palette.Hue';"));
+        let result = Compiler::new()
+            .model(&rendered_class(target, "FnShadow"))
+            .compile_str(text, &files[0].path)
+            .unwrap_or_else(|e| panic!("{target}: {e:#}\n{text}"));
+        let flat = &result.flat;
+        let var = &flat.variables[&rumoca_core::VarName::new("tone")];
+        let ty = flat.effective_types[&var.type_id].canonical_type();
+        assert_eq!(flat.enumeration_declarations[&ty].literals, ["blue", "red"]);
+        if target == "flat-modelica" {
+            assert_eq!(flat_modelica("FnShadow", text), *text);
+        }
+    }
+}
+
+#[test]
+fn enum_declarations_cannot_shadow_a_flattened_component() {
+    let source = r#"
+package Spectrum
+ type Hue = enumeration(red,blue);
+end Spectrum;
+model Conflict
+ parameter Spectrum.Hue a = Spectrum.Hue.blue;
+ Real 'Spectrum.Hue' = 1;
+end Conflict;
+"#;
+    let input = Compiler::new()
+        .model("Conflict")
+        .compile_str(source, "Conflict.mo")
+        .expect("a quoted identifier is distinct from the qualified type");
+    for target in ["flat-modelica", "base-modelica"] {
+        let error = render_target_files(&input, "Conflict", target, None)
+            .expect_err("the flattened spellings collide");
+        assert!(format!("{error:#}").contains("enumeration.name-conflict:Spectrum.Hue"));
+    }
+}
+
 #[test]
 fn array_attributes_are_broadcast_once_in_every_modelica_target() {
     let source = "model Scaled
@@ -79,6 +299,46 @@ end Scaled;";
             !text.contains("each nominal") && !text.contains("fill(fill("),
             "{target}: {text}"
         );
+    }
+}
+
+/// Event suppression, smoothness and source string values survive a
+/// full compiler-renderer-parser round-trip instead of being reinterpreted.
+#[test]
+fn source_targets_preserve_semantic_wrappers_and_escaped_strings() {
+    let source = r#"
+model Preserved
+  parameter String quoted = "a\"b";
+  parameter String slash = "a\\b";
+  parameter String wrapped = "\"foo\"";
+  Real y = if noEvent(time > 0.5) then 1 else 0;
+  Real z = smooth(0, if time > 0.5 then 1 else 0) "a \"description\"";
+end Preserved;
+"#;
+    let compiled = Compiler::new()
+        .model("Preserved")
+        .compile_str(source, "Preserved.mo")
+        .expect("compile source interchange fixture");
+    for target in ["flat-modelica", "base-modelica", "dae-modelica"] {
+        let files = render_target_files(&compiled, "Preserved", target, None).expect("render");
+        let text = &files[0].content;
+        for preserved in [
+            "noEvent(",
+            "smooth(",
+            r#""a\"b""#,
+            r#""a\\b""#,
+            r#""\"foo\"""#,
+            r#""a \"description\"""#,
+        ] {
+            assert!(
+                text.contains(preserved),
+                "{target}: lost {preserved}:\n{text}"
+            );
+        }
+        Compiler::new()
+            .model(&rendered_class(target, "Preserved"))
+            .compile_str(text, &files[0].path)
+            .unwrap_or_else(|error| panic!("{target} recompile: {error:#}\n{text}"));
     }
 }
 
@@ -214,4 +474,65 @@ fn a_template_cannot_read_a_stage_its_target_does_not_declare() {
             .is_ok(),
         "with the DAE it declares, base-modelica renders"
     );
+}
+
+#[test]
+fn modelica_targets_keep_causality_only_on_top_level_variables() {
+    let source = r#"
+        model Gain
+          input Real u;
+          output Real y;
+        equation
+          y = 2*u;
+        end Gain;
+        model Outer
+          input Real u;
+          output Real y;
+          Gain gain;
+        equation
+          gain.u = u;
+          y = gain.y;
+        end Outer;
+        "#;
+    let compiled = Compiler::new()
+        .model("Outer")
+        .compile_str(source, "Outer.mo")
+        .unwrap();
+    for target in ["base-modelica", "flat-modelica"] {
+        let files = render_target_files(&compiled, "Outer", target, None)
+            .unwrap_or_else(|error| panic!("{target} must render: {error:#}"));
+        let text = &files[0].content;
+        for decl in [
+            "input Real u",
+            "output Real y",
+            "Real 'gain.u'",
+            "Real 'gain.y'",
+        ] {
+            assert!(
+                text.lines().any(|line| line.trim_start().starts_with(decl)),
+                "{target} must declare {decl} with its original interface role:\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn quoted_top_level_dots_are_not_component_boundaries() {
+    let source =
+        "model Dotted input Real 'a.b'; output Real 'x.y'; equation 'x.y' = 'a.b'; end Dotted;";
+    let compiled = Compiler::new()
+        .model("Dotted")
+        .compile_str(source, "Dotted.mo")
+        .unwrap();
+    for target in ["flat-modelica", "base-modelica", "dae-modelica"] {
+        let files = render_target_files(&compiled, "Dotted", target, None).unwrap();
+        let text = &files[0].content;
+        for decl in ["input Real 'a.b'", "output Real 'x.y'"] {
+            assert!(text.contains(decl), "{target} {text}");
+        }
+        Compiler::new()
+            .model(&rendered_class(target, "Dotted"))
+            .compile_str(text, &files[0].path)
+            .unwrap();
+    }
 }

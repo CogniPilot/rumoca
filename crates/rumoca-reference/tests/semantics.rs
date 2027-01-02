@@ -321,3 +321,73 @@ fn a_continuous_crossing_between_instants_is_refused() {
         Err(RefError::UnlocatedCrossing(_))
     ));
 }
+
+#[test]
+fn integer_reference_keeps_exact_comparisons_and_refuses_overflow() {
+    use rumoca_reference::eval::{Environment, EvalError, eval};
+    let env = Environment {
+        current: Default::default(),
+        committed: Default::default(),
+        initial: false,
+        time: 0.0,
+    };
+    let big = |n| Expr::Literal(Value::Integer(n));
+    let a = 9_007_199_254_740_992;
+    assert_eq!(
+        eval(&Expr::binary(BinaryOp::Equal, big(a), big(a + 1)), &env).unwrap(),
+        Value::Boolean(false)
+    );
+    assert_eq!(
+        eval(&Expr::binary(BinaryOp::Less, big(a), big(a + 1)), &env).unwrap(),
+        Value::Boolean(true)
+    );
+    assert_eq!(
+        eval(&Expr::binary(BinaryOp::Add, big(i64::MAX), big(1)), &env),
+        Err(EvalError::IntegerOverflow)
+    );
+    assert_eq!(
+        eval(&Expr::Negate(Box::new(big(i64::MIN))), &env),
+        Err(EvalError::IntegerOverflow)
+    );
+}
+
+#[test]
+fn reference_refuses_unscheduled_crossing_after_last_event() {
+    let model = Model::new()
+        .with_variable(Variable::continuous("x", 0.0))
+        .with_variable(Variable::discrete("count", Value::Real(0.0)))
+        .with_equation(when_assign(
+            Expr::binary(BinaryOp::Greater, Expr::var("x"), Expr::real(0.5)),
+            "count",
+            Expr::real(1.0),
+        ));
+    let trajectory = Ramps::new(0.0).with("x", 0.0, 1.0);
+    assert!(matches!(
+        simulate(&model, &trajectory, options()),
+        Err(RefError::UnlocatedCrossing(_))
+    ));
+    assert!(matches!(
+        simulate(&model, &NoContinuousState, options()),
+        Err(RefError::MissingTrajectory(_))
+    ));
+}
+
+#[test]
+fn reference_refuses_unsupported_time_guard_and_wrong_assignment_type() {
+    let unsupported = counter(Expr::binary(
+        BinaryOp::GreaterEqual,
+        Expr::binary(BinaryOp::Mul, Expr::real(2.0), Expr::Time),
+        Expr::real(1.0),
+    ));
+    assert!(matches!(
+        simulate(&unsupported, &NoContinuousState, options()),
+        Err(RefError::UnsupportedGuard(_))
+    ));
+    let wrong_type = Model::new()
+        .with_variable(Variable::discrete("flag", Value::Boolean(false)))
+        .with_equation(when_assign(after(0.5), "flag", Expr::real(1.0)));
+    assert!(matches!(
+        simulate(&wrong_type, &NoContinuousState, options()),
+        Err(RefError::Eval(_))
+    ));
+}

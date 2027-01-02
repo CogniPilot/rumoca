@@ -25,7 +25,8 @@ fn the_current_materialized_jvp_owns_its_prepared_projection() {
     });
     model.artifacts.continuous.implicit_jacobian_v = solve::ComputeBlock {
         nodes: nodes.into(),
-    };
+    }
+    .into();
     derive_test_structural_artifacts(&mut model);
     let issued = model
         .artifacts
@@ -82,7 +83,7 @@ fn prepared_projection_rejects_a_replaced_canonical_jvp_source() {
     )
     .unwrap();
     model.artifacts.continuous.implicit_jacobian_v =
-        solve::ComputeBlock::from_scalar_program_block(replacement);
+        solve::ComputeBlock::from_scalar_program_block(replacement).into();
     assert!(
         matches!(
             SolveRuntime::new_fixture(&model),
@@ -572,7 +573,8 @@ fn projection_demand_preserves_initialization_settled_read_cones() {
                 solve::LinearOp::StoreOutput { src: 0 },
             ]],
             "settled_read_demand_jvp.mo",
-        ));
+        ))
+        .into();
     derive_test_structural_artifacts(&mut model);
     let native = Rc::new(PreparedNative::default());
     let runtime = runtime_with_preparation_backend(model, native.clone()).unwrap();

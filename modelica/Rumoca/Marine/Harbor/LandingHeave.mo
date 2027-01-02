@@ -28,4 +28,15 @@ package LandingHeave "Waterplane and response of the pile-guided pontoon"
       160*(max(0,bottom-deck)-max(0,deck-limit));
     annotation(Inline=true);
   end acceleration;
+  annotation(Documentation(info="<html>
+<p>Average the three water levels with
+<a href=\"modelica://Rumoca.Marine.Harbor.LandingHeave.meanLevel\">meanLevel</a>, then
+use <a href=\"modelica://Rumoca.Marine.Harbor.LandingHeave.equilibrium\">equilibrium</a>
+to add freeboard and clamp the target to the guide limits. At mean level zero, the
+supplied geometry gives a target deck elevation of 0.54 m.</p>
+<p><a href=\"modelica://Rumoca.Marine.Harbor.LandingHeave.acceleration\">acceleration</a>
+models vertical motion only. It uses angular frequency in rad/s and a dimensionless
+damping ratio. The guide stops apply a restoring acceleration when the deck travels
+beyond a limit.</p>
+</html>"));
 end LandingHeave;

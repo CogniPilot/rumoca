@@ -27,4 +27,9 @@ algorithm
     f[3 * contact] - gradient[3] / lipschitz,
     mu);
   step := {normal, tangent1, tangent2};
+  annotation(Documentation(info="<html>
+<p>Each contact occupies three successive entries, normal first. The index begins at 1.
+The function divides the gradient by a positive block scale before projection. It
+returns the proposed three values, so do not add them to the old values.</p>
+</html>"));
 end contactBlockStep;

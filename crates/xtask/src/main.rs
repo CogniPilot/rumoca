@@ -26,6 +26,7 @@ mod repo_cli_cmd;
 mod resource_budget;
 mod review_packet_cmd;
 mod review_scan_cmd;
+mod rust_source;
 mod static_server;
 mod test_cmd;
 mod util;
@@ -268,6 +269,8 @@ enum CoverageCommand {
     Report(CoverageReportArgs),
     /// Fail on new functions no test executes and on a workspace line-coverage drop
     Gate(CoverageGateArgs),
+    /// Check a coverage artifact against this checkout without promoting or issuing a receipt.
+    VerifyProfile { directory: PathBuf, commit: String },
 }
 
 #[derive(Debug, Args, Clone)]
@@ -310,11 +313,10 @@ struct ReleaseArgs {
     /// Create commit after version bump
     #[arg(long)]
     commit: bool,
-    /// Create git tag vX.Y.Z
+    /// Removed unsafe tagging mode (submit a reviewed bump PR instead)
     #[arg(long)]
     tag: bool,
-    /// Push main and tag in one git push (implies --commit --tag). Heavy build
-    /// jobs and deploy are gated to the tag ref, so the release builds once.
+    /// Removed unsafe direct-main push mode (submit a reviewed bump PR instead)
     #[arg(long)]
     push: bool,
 }
@@ -536,6 +538,9 @@ fn cmd_coverage(args: CoverageArgs) -> Result<()> {
         CoverageCommand::Run(args) => cmd_coverage_run(args),
         CoverageCommand::Report(args) => cmd_coverage_report(args),
         CoverageCommand::Gate(args) => cmd_coverage_gate(args),
+        CoverageCommand::VerifyProfile { directory, commit } => {
+            coverage_gate::verify_profile(&repo_root(), &directory, &commit)
+        }
     }
 }
 
@@ -997,6 +1002,7 @@ fn cmd_coverage_report(args: CoverageReportArgs) -> Result<()> {
     );
     let summary_json = read_json_file(&summary_path)?;
     let full_json = read_json_file(&full_path)?;
+    coverage_gate::source_inventory::write_inventory(&root, &output_dir, &full_json)?;
 
     let (inventories, all_candidates) = collect_coverage_inventories(
         &root,

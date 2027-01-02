@@ -120,12 +120,12 @@ pub fn next_event_time(
 ) -> Result<Option<f64>, EvalError> {
     let mut next: Option<f64> = None;
     for (threshold, crossing) in crossing_expressions(model) {
-        let Some(value) = eval(threshold, env)?.as_real() else {
-            continue;
-        };
-        if !value.is_finite() {
-            continue;
-        }
+        let value = eval(threshold, env)?
+            .as_real()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| EvalError::TypeMismatch {
+                context: "non-finite or nonnumeric reference time threshold".into(),
+            })?;
         let candidate = match crossing {
             Crossing::At => value,
             Crossing::After => value.next_up(),

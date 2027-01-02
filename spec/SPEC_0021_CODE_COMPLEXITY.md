@@ -23,6 +23,8 @@ Clippy's `cognitive_complexity` lint is in the `restriction` category with known
 
 Clippy recommends using `excessive_nesting` and `too_many_lines` instead.
 
+## Specification
+
 ## Metrics and Limits
 
 ### Excessive Nesting (Clippy Default: 4)

@@ -3,8 +3,6 @@
 //! The parse/resolve helpers and the overlay builders used by every topic
 //! module live here; the tests themselves live in the sibling modules
 //! declared below.
-use super::*;
-
 mod builtin_type_tests;
 mod call_type_overrides_memo_tests;
 mod causality_and_function_tests;
@@ -26,6 +24,8 @@ mod semantic_identity_tests;
 mod subscript_type_tests;
 mod user_defined_type_tests;
 mod variability_tests;
+
+use super::*;
 
 use rumoca_core::{InstanceId, Token};
 use rumoca_ir_ast::{

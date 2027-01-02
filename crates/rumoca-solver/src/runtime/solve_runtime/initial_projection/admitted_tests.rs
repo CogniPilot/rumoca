@@ -81,7 +81,7 @@ fn initial_fault_model() -> solve::SolveModel {
             ..Default::default()
         })
         .unwrap();
-    model.artifacts.initialization.residual_jacobian_v = block("initial_fault_jvp.mo", true);
+    model.artifacts.initialization.residual_jacobian_v = block("initial_fault_jvp.mo", true).into();
     crate::test_fixtures::derive_structural_artifacts(&mut model);
     model
 }

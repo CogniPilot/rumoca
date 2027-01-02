@@ -65,7 +65,16 @@ package BedGrid "Harbor grid in local ENU coordinates with millimetre-rounded so
     height:=if rising>0 then
         (if u>=v then (1-u)*a+(u-v)*b+v*d else (1-v)*a+(v-u)*c+u*d)
       else (if u+v<=1 then (1-u-v)*a+u*b+v*c else (u+v-1)*d+(1-v)*b+(1-u)*c);
-    annotation(Inline=true);
+    annotation(Inline=true,
+    Documentation(info="<html>
+<p>Supply southwest, southeast, northwest and northeast elevations in that order. The
+fractional coordinates run east and north from the southwest corner. Use positive
+spacings in the same units as elevation for dimensionless slopes.</p>
+<p>For corner heights 0, 2, 4 and 8 m, the centre lies at 4 m along the
+southwest–northeast diagonal (<code>rising=1</code>) and 3 m along the other diagonal
+(<code>rising=0</code>). The two triangulations can give different results within a
+cell.</p>
+</html>"));
   end facet;
 
   function adjacent
@@ -81,4 +90,12 @@ package BedGrid "Harbor grid in local ENU coordinates with millimetre-rounded so
     south:=.001*(0-depthMm[k]);north:=.001*(0-depthMm[k+1]);
     annotation(Inline=false);
   end adjacent;
+  annotation(Documentation(info="<html>
+<p>The survey has 43 nodes per axis, from −72 m to 12 m in 2 m steps. East and north
+indices start at zero. North varies fastest in the flattened <code>grid</code>. Each
+stored depth is in millimetres. Multiply by −0.001 for elevation in metres, as in
+<a href=\"modelica://Rumoca.Marine.Harbor.BedGrid.Sample\">Sample</a>.</p>
+<p>Between nodes use <a href=\"modelica://Rumoca.Marine.Harbor.BedGrid.facet\">facet</a>
+with the diagonal of the relevant survey.</p>
+</html>"));
 end BedGrid;

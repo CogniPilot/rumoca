@@ -75,4 +75,8 @@ package SwimmerRigs "Catalog skin authoring in the baked glTF frame: forward X, 
     baseWeight=1-jointWeight;
     finWeight=0;
   end DiscSkin;
+  annotation(Documentation(info="<html>
+<p>Match bone names, driving signals, pivots and axes by row. In the humpback rig a parent
+index of zero means the trunk. Mesh axes are X forward, Y up and Z starboard.</p>
+</html>"));
 end SwimmerRigs;

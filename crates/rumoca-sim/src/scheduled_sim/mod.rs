@@ -194,6 +194,12 @@ pub fn run(args: ScheduledSimArgs) -> std::result::Result<(), ScheduledSimError>
         solver_mode: args.solver_mode,
         backend_options: None,
         pacing_mode: args.config.effective_pacing_mode(),
+        param_overrides: args
+            .config
+            .parameters
+            .iter()
+            .map(|(name, value)| (name.clone(), *value))
+            .collect(),
         ..Default::default()
     };
     if let Some(atol) = args.atol {
@@ -279,12 +285,15 @@ mod numerics_tests {
 
     fn args(numerics: bool) -> ScheduledSimArgs {
         ScheduledSimArgs {
-            model_source: "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;"
-                .to_string(),
+            model_source:
+                "model UsesClip Real y = Rumoca.MathUtilities.clip(3, 0, 2); end UsesClip;"
+                    .to_string(),
             model_path: None,
             model_name: "UsesClip".to_string(),
-            config: toml::from_str("[rumoca]\ntask = \"simulate\"\nversion = \"1\"\n\n[sim]\nt_end = 1\n")
-                .expect("a minimal scenario parses"),
+            config: toml::from_str(
+                "[rumoca]\ntask = \"simulate\"\nversion = \"1\"\n\n[sim]\nt_end = 1\n",
+            )
+            .expect("a minimal scenario parses"),
             solver_mode: SimSolverMode::Auto,
             solver_label: "auto".to_string(),
             atol: None,

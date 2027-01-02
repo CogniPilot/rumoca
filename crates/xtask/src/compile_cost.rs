@@ -24,6 +24,9 @@
 //! The command reports; it has no threshold. It fails when it refuses a
 //! comparison or when a model has no result.
 
+mod phases;
+mod report;
+
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use sha2::{Digest, Sha256};
@@ -33,9 +36,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::library_compile_times::{last_line, stop};
-
-mod phases;
-mod report;
 
 #[cfg(all(test, unix))]
 use phases::COMPILE_SPAN;

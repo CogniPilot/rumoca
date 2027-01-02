@@ -26,6 +26,8 @@ pub mod native_wasm_error;
 #[cfg(not(kani))]
 pub mod pre_params;
 #[cfg(not(kani))]
+pub mod prepared_vectors;
+#[cfg(not(kani))]
 pub(crate) mod projection;
 #[cfg(not(kani))]
 pub mod report;

@@ -2,7 +2,7 @@ within Rumoca.SLAM.PoseGraph;
 // Local first-order ERROR SECOND-MOMENT bound about a graph anchor mean.
 // Raw capture means/bounds stay immutable; changing gauge never creates a zero
 // absolute bound. Input capture covariance is assumed a valid local error bound.
-package RGBDGraphAnchorBound
+package RGBDGraphAnchorBound "Estimate absolute error around a graph anchor"
   import RGBDGraphCaptureLedger = Rumoca.SLAM.PoseGraph.RGBDGraphCaptureLedger;
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
   import RGBDUncertaintyProper = Rumoca.SLAM.Localization.RGBDUncertaintyProper;
@@ -125,4 +125,9 @@ package RGBDGraphAnchorBound
       end if;
     end if;
   end FromCapture;
+  annotation(Documentation(info="<html>
+<p><code>FromCapture</code> assumes the supplied capture covariance bounds the local error.
+Choosing a pose as the graph origin fixes its coordinates but leaves its physical position and
+attitude uncertain.</p>
+</html>"));
 end RGBDGraphAnchorBound;

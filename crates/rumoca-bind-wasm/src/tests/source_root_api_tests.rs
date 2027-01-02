@@ -204,3 +204,19 @@ fn test_sync_workspace_sources_removes_stale_workspace_package_roots() {
 
     clear_source_root_cache().expect("clear source-root cache");
 }
+
+#[test]
+fn explicit_empty_external_roots_remove_previously_loaded_source() {
+    let _guard = session_test_guard();
+    clear_source_root_cache().expect("clear source-root cache");
+    let source = "model Uses Real x; equation x=Lib.c; end Uses;";
+    let library =
+        serde_json::json!({"Lib/package.mo": "within ; package Lib constant Real c=7; end Lib;"})
+            .to_string();
+    assert!(compile_with_source_roots(source, "Uses", "{}").is_err());
+    compile_with_source_roots(source, "Uses", &library).expect("library resolves");
+    compile_with_source_roots(source, "Uses", "")
+        .expect("omitted roots intentionally retain prior set");
+    assert!(compile_with_source_roots(source, "Uses", "{}").is_err());
+    clear_source_root_cache().expect("clear source-root cache");
+}

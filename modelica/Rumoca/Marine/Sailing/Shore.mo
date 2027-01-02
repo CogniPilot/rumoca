@@ -917,4 +917,10 @@ public
     annotation(Inline=false);
   end sandManifoldWrench;
 
+  annotation(Documentation(info="<html>
+<p>The island survey uses an east, north, up frame and a 2 m grid in both horizontal
+directions. Its centre is at (60, 56) m and its half extents are 78 m east and 70 m
+north. The graded ground at the keeper's quarters is 3.77 m above datum. Use the same
+datum for water levels when computing local clearance.</p>
+</html>"));
 end Shore;

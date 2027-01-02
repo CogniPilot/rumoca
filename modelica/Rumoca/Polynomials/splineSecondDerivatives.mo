@@ -27,4 +27,11 @@ algorithm
       M[i, col] := d[i, col] - c[i] * M[i + 1, col];
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Supply strictly increasing nodes and one column of samples per series. The result has
+the same shape as the sample matrix and zero endpoint curvature for each series.
+Duplicate nodes cause division by zero. Pass matching columns of samples and second
+derivatives to
+<a href=\"modelica://Rumoca.Polynomials.splineEvaluate\">splineEvaluate</a>.</p>
+</html>"));
 end splineSecondDerivatives;

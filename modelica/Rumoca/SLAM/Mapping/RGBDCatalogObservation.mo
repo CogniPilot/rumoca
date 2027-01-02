@@ -1,7 +1,7 @@
 within Rumoca.SLAM.Mapping;
 // Mapping between captures: the retained catalog and raw measured graph hold.
 // Reuses the capture/map owner's noncapture validation and insertion receipts.
-package RGBDCatalogObservation
+package RGBDCatalogObservation "Update landmarks between keyframe captures"
   import RGBDCatalogMapping = Rumoca.SLAM.Mapping.RGBDCatalogMapping;
   import RGBDGraphMeasurements = Rumoca.SLAM.PoseGraph.RGBDGraphMeasurements;
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
@@ -85,4 +85,9 @@ package RGBDCatalogObservation
       end if;
     end if;
   end Update;
+  annotation(Documentation(info="<html>
+<p><code>Update</code> takes a point with three coordinates and an enable flag for each
+feature slot. It can change the map while keeping the retained keyframes and measured graph
+fixed.</p>
+</html>"));
 end RGBDCatalogObservation;

@@ -1026,6 +1026,22 @@ pub(crate) struct FinalizeFlatModelInput<'a, 'tree> {
     pub(crate) component_override_map: &'a ComponentOverrideMap,
 }
 
+fn prune_unused_specializations_before_substitution(flat: &mut flat::Model, ctx: &Context) {
+    // Specialization can leave the original slot body beside its selected
+    // instances. A read in that unused body has no receiver and can falsely
+    // report EF034. Where a declaration has differing package values, follow
+    // the canonical call graph before substitution diagnoses any such read.
+    // Later rewriting can change reachability again, so keep the final prune.
+    if !flat.functions.is_empty()
+        && ctx
+            .constant_values_by_declaration
+            .values()
+            .any(Option::is_none)
+    {
+        functions::prune_unreachable_functions(flat);
+    }
+}
+
 pub(crate) fn finalize_flat_model(
     input: FinalizeFlatModelInput<'_, '_>,
 ) -> Result<(), FlattenError> {
@@ -1070,6 +1086,7 @@ pub(crate) fn finalize_flat_model(
     collapse_index_refs_to_known_varrefs(flat)?;
     inject_referenced_qualified_class_constants(tree, class_index, model_name, flat, overlay, ctx)?;
     ctx.seed_expanded_component_keys(flat);
+    prune_unused_specializations_before_substitution(flat, ctx);
     substitute_known_constants_in_flat(flat, ctx)?;
     ctx.build_parameter_lookup(flat, tree);
     if ctx.recompute_symbolic_component_dimensions(flat, overlay, tree)? {
@@ -1126,7 +1143,7 @@ pub(crate) fn finalize_flat_model(
     flat.enum_literal_ordinals = collect_enum_literal_ordinals(tree, closure);
     flat.enumeration_declarations =
         enum_literals::collect_enumeration_declarations(&ctx.translation, flat);
-    flat.package_constant_ambiguities = ctx.take_package_constant_ambiguities();
+    check_exposed_constant_agreement(ctx)?;
     crate::postprocess::split_partly_differentiated_arrays(flat)?;
     flat.ignored_call_equations = ctx.ignored_call_equations.take().into_values().collect();
     if options.simplify_variable_names {
@@ -1139,6 +1156,23 @@ pub(crate) fn finalize_flat_model(
     })?;
     crate::algorithms::discrete_loops::outline(flat);
 
+    Ok(())
+}
+
+fn check_exposed_constant_agreement(ctx: &mut Context) -> Result<(), FlattenError> {
+    if let Some(ambiguity) = ctx.take_package_constant_ambiguities().into_iter().next() {
+        let span = ambiguity.span.ok_or_else(|| {
+            FlattenError::missing_source_context(format!(
+                "ambiguous constant read `{}`",
+                ambiguity.constant
+            ))
+        })?;
+        return Err(FlattenError::conflicting_exposed_constant(
+            ambiguity.constant,
+            ambiguity.packages.join(", "),
+            span,
+        ));
+    }
     Ok(())
 }
 

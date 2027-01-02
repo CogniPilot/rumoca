@@ -95,4 +95,8 @@ package CoastView "Beach contours, breaking-wave ribbons and nearby wind-sea str
     dx=nx*span;
     dy=ny*span;
   end Transect;
+  annotation(Documentation(info="<html>
+<p><code>Layout</code> sets 21 columns, 14 rows and 164 droplet samples with seed 4318. Use
+this layout to compare the same spray pattern under different wind conditions.</p>
+</html>"));
 end CoastView;

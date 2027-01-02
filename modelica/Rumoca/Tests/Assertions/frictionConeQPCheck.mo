@@ -26,4 +26,9 @@ algorithm
   if not converged then
     error := error + 1.0;
   end if;
+  annotation(Documentation(info="<html>
+<p>For n contacts, supply a 3n by 3n matrix and 3n expected force components. A wrong contact
+state adds one to the maximum component error, so a small score checks both the force and its
+classification.</p>
+</html>"));
 end frictionConeQPCheck;

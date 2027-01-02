@@ -1,0 +1,4 @@
+namespace demo.beta;
+table Sample { value:int; }
+root_type Sample;
+file_identifier "BETA";

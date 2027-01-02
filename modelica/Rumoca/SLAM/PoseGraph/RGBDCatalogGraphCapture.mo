@@ -1,7 +1,7 @@
 within Rumoca.SLAM.PoseGraph;
 // Atomic proposal for the catalog and measured graph owners. Publication,
 // estimator correlation, optimization and map updates remain outer owners.
-package RGBDCatalogGraphCapture
+package RGBDCatalogGraphCapture "Propose a keyframe and its graph measurements together"
   import RGBDCatalogLoopVerification = Rumoca.SLAM.LoopClosure.RGBDCatalogLoopVerification;
   import RGBDGraphMeasurements = Rumoca.SLAM.PoseGraph.RGBDGraphMeasurements;
   import RGBDKeyframeRetrieval = Rumoca.SLAM.LoopClosure.RGBDKeyframeRetrieval;
@@ -111,4 +111,9 @@ package RGBDCatalogGraphCapture
       result.catalog := previousCatalog;
     end if;
   end Capture;
+  annotation(Documentation(info="<html>
+<p><code>Capture</code> prepares a matching catalog and graph update. Keep both provisional
+while the estimator checks the map and reference. A successful proposal alone does not
+optimize the graph.</p>
+</html>"));
 end RGBDCatalogGraphCapture;

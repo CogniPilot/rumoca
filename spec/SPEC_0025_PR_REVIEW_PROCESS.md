@@ -10,6 +10,8 @@ Defines mandatory review rules for the canonical `.github/pull_request_template.
 
 Consistent reviews catch defects, preserve readability, and enforce spec compliance.
 
+## Specification
+
 ## PR Template Alignment
 
 The PR template MUST contain a section for every mandatory rule below,

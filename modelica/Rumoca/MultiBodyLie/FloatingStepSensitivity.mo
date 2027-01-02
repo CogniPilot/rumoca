@@ -41,6 +41,14 @@ The derivative shares the nominal rotation increment across its two frame maps.<
     for i in 7:size(positionTangent,1) loop
       nextTangent[i] := positionTangent[i] + step * velocityTangent[i];
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply the initial translation and rotation perturbations in body axes, followed by
+the scalar joint perturbations. For the velocity perturbation use world linear
+velocity first, then body angular velocity and joint rates. Reuse the step size that
+produced the derivative blocks.</p>
+<p>For a free body the pose tangent has six entries even though the stored pose has
+seven.</p>
+</html>"));
   end pushForward;
 
   function pullBack "Propagate a next-pose covector to the initial pose and velocity"
@@ -58,5 +66,28 @@ The derivative shares the nominal rotation increment across its two frame maps.<
       adjoints[1,i] := nextAdjoint[i];
       adjoints[2,i] := step * nextAdjoint[i];
     end for;
+    annotation(Documentation(info="<html>
+<p>If a loss depends on the next pose, supply its derivative in next-pose tangent
+coordinates. Row 1 gives the initial pose derivative and row 2 the velocity
+derivative.</p>
+<p>To check an implementation, take the dot product of <code>nextAdjoint</code> with a
+<a href=\"modelica://Rumoca.MultiBodyLie.FloatingStepSensitivity.pushForward\">pushForward</a>
+result. It should agree to roundoff with the sum of the two row products against the
+original perturbations.</p>
+</html>"));
   end pullBack;
+  annotation(Documentation(info="<html>
+<p>Differentiate one
+<a href=\"modelica://Rumoca.MultiBodyLie.Integration.floatingPositionStep\">floatingPositionStep</a>
+with respect to the initial pose and the velocity used in that step. Prepare
+<a href=\"modelica://Rumoca.MultiBodyLie.FloatingStepSensitivity.atStep\">atStep</a>
+once from the unit body-to-world quaternion, body angular velocity in rad/s and step
+in seconds.</p>
+<p>Use
+<a href=\"modelica://Rumoca.MultiBodyLie.FloatingStepSensitivity.pushForward\">pushForward</a>
+for the effect of a perturbation, or
+<a href=\"modelica://Rumoca.MultiBodyLie.FloatingStepSensitivity.pullBack\">pullBack</a>
+for gradients of a scalar loss. Both use three rotation components for a quaternion
+perturbation.</p>
+</html>"));
 end FloatingStepSensitivity;

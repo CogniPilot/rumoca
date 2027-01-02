@@ -30,12 +30,55 @@ async function run(mode, action) {
     });
 }
 
+// One read-write transaction owns conditional updates and prefix deletion.
+// The callback is synchronous: no network await may let the transaction close
+// and then recreate a credential that was removed by another tab.
+async function atomic(keys, update) {
+    const db = await openDb();
+    return await new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE_NAME, 'readwrite');
+        const store = transaction.objectStore(STORE_NAME);
+        const values = new Map();
+        let pending = keys.length;
+        let result;
+        const apply = () => {
+            try {
+                const change = update(values);
+                result = change?.result;
+                for (const [key, value] of change?.set ?? []) store.put(value, key);
+                for (const key of change?.delete ?? []) store.delete(key);
+                if (change?.deletePrefix) {
+                    const cursor = store.openKeyCursor();
+                    cursor.onsuccess = () => {
+                        const entry = cursor.result;
+                        if (!entry) return;
+                        if (String(entry.primaryKey).startsWith(change.deletePrefix)) store.delete(entry.primaryKey);
+                        entry.continue();
+                    };
+                }
+            } catch (error) {
+                transaction.abort();
+                reject(error);
+            }
+        };
+        for (const key of keys) {
+            const request = store.get(key);
+            request.onsuccess = () => {
+                values.set(key, request.result ?? null);
+                if (--pending === 0) apply();
+            };
+        }
+        if (!pending) apply();
+        transaction.oncomplete = () => resolve(result);
+        transaction.onerror = () => reject(new Error(`Browser storage failed: ${transaction.error?.message}`));
+        transaction.onabort = () => reject(new Error('Browser storage transaction aborted.'));
+    });
+}
+
 export const kv = {
+    atomic,
     get: async (key) => (await run('readonly', (store) => store.get(key))) ?? null,
     set: (key, value) => run('readwrite', (store) => store.put(value, key)),
     delete: (key) => run('readwrite', (store) => store.delete(key)),
-    async deletePrefix(prefix) {
-        const keys = await run('readonly', (store) => store.getAllKeys());
-        await Promise.all(keys.filter((key) => String(key).startsWith(prefix)).map((key) => kv.delete(key)));
-    },
+    deletePrefix: (prefix) => atomic([], () => ({ deletePrefix: prefix })),
 };

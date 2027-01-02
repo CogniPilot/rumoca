@@ -1097,7 +1097,7 @@ fn resolve_modification_expr_with_depth(
         return Ok(ast::Expression::Terminal {
             terminal_type: rumoca_ir_ast::TerminalType::String,
             token: rumoca_core::Token {
-                text: format!("\"{value}\"").into(),
+                text: value.into(),
                 ..Default::default()
             },
             span: expr.span(),
@@ -1186,7 +1186,7 @@ fn resolve_single_part_ref_expr(
     let declaration_proves_enum = component
         .type_def_id
         .and_then(|def_id| tree.get_class_by_def_id(def_id))
-        .is_some_and(|class| !class.enum_literals.is_empty());
+        .is_some_and(|class| class.is_enumeration());
     if !type_table_proves_enum && !declaration_proves_enum {
         return None;
     }

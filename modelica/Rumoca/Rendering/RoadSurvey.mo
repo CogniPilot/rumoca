@@ -250,4 +250,9 @@ package RoadSurvey "Inferred cross-sections and elevation profiles for mapped st
     rise = max(0,min(camber,(gradeLimit*span-abs(first-last))/4));
     level = max(current,(1-t)*first+t*last+4*t*(1-t)*rise);
   end Deck;
+  annotation(Documentation(info="<html>
+<p><code>District</code> uses the centroid of each street triangle to select one cell on a 640
+m grid. A triangle crossing a cell boundary stays intact, so load it with its assigned
+cell.</p>
+</html>"));
 end RoadSurvey;

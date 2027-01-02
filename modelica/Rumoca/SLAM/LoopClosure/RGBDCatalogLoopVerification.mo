@@ -1,7 +1,7 @@
 within Rumoca.SLAM.LoopClosure;
 // Geometric proposals use the same immutable catalog snapshot as retrieval.
 // Graph admission and shared-image correlation remain separate owners.
-package RGBDCatalogLoopVerification
+package RGBDCatalogLoopVerification "Check candidate revisits against recorded geometry"
   import RegistrationWhitenedResidual3 = Rumoca.Vision.Registration.RegistrationWhitenedResidual3;
   import RGBDUncertaintySkew = Rumoca.SLAM.Localization.RGBDUncertaintySkew;
 
@@ -143,4 +143,9 @@ package RGBDCatalogLoopVerification
       result.verifiedCount := result.verifiedCount+(if result.proposals[rank].verified then 1 else 0);
     end for;
   end ProposeCapture;
+  annotation(Documentation(info="<html>
+<p>Use <code>ProposeCapture</code> to evaluate candidate frames together. The pose consistency
+test screens candidates conservatively when their errors may be correlated. Passing that test
+alone supplies no independent pose measurement.</p>
+</html>"));
 end RGBDCatalogLoopVerification;

@@ -13,11 +13,7 @@ pub fn expr_to_string(expr: &ast::Expression) -> Option<String> {
             terminal_type: ast::TerminalType::String,
             token,
             ..
-        } => {
-            // Remove surrounding quotes if present
-            let s = token.text.trim().trim_matches('"').trim();
-            (!s.is_empty()).then(|| s.to_string())
-        }
+        } => Some(token.text.to_string()),
         ast::Expression::ComponentReference(comp_ref) => {
             let value = ast::QualifiedName::from_component_reference(comp_ref).to_flat_string();
             (!value.is_empty()).then_some(value)
@@ -40,6 +36,15 @@ pub fn expr_to_string(expr: &ast::Expression) -> Option<String> {
 /// enumeration identity and is not rewritten as text, and a reference this
 /// phase cannot resolve stays unknown rather than becoming its own spelling.
 pub fn try_eval_string_expr(ctx: &InstantiateEvalCtx, expr: &ast::Expression) -> Option<String> {
+    try_eval_string_expr_with_source_scope(ctx, expr, None)
+}
+
+/// Evaluate a string in its authored modification scope.
+pub fn try_eval_string_expr_with_source_scope(
+    ctx: &InstantiateEvalCtx,
+    expr: &ast::Expression,
+    source_scope: Option<&ast::QualifiedName>,
+) -> Option<String> {
     let InstantiateEvalCtx {
         tree,
         mod_env,
@@ -52,7 +57,9 @@ pub fn try_eval_string_expr(ctx: &InstantiateEvalCtx, expr: &ast::Expression) ->
         effective_components,
         tree,
         *resolvers,
-        None,
+        source_scope
+            .map(ast::QualifiedName::to_flat_string)
+            .as_deref(),
         0,
     )?
     .into_string_literal()
@@ -92,7 +99,7 @@ fn eval_state_select_expr_with_depth(
     if depth > super::MAX_EXPR_EVAL_DEPTH {
         return None;
     }
-    if let Some(value) = parse_state_select(expr) {
+    if let Some(value) = parse_state_select(env.tree, expr) {
         return Some(value);
     }
 
@@ -147,14 +154,33 @@ fn eval_if_state_select(
 }
 
 /// Parse a rumoca_core::StateSelect value from an expression.
-pub fn parse_state_select(expr: &ast::Expression) -> Option<rumoca_core::StateSelect> {
-    if let ast::Expression::ComponentReference(comp_ref) = expr
-        && comp_ref.parts.len() == 2
-        && comp_ref.parts.first()?.ident.text.as_ref() == "StateSelect"
-    {
-        return state_select_from_modelica_literal(&comp_ref.parts.last()?.ident.text);
+pub fn parse_state_select(
+    tree: &ast::ClassTree,
+    expr: &ast::Expression,
+) -> Option<rumoca_core::StateSelect> {
+    let ast::Expression::ComponentReference(reference) = expr else {
+        return None;
+    };
+    let target = reference.target_def_id()?;
+    let literal = reference.parts.last()?.ident.text.as_ref();
+    let path = rumoca_core::ComponentPath::from_parts(["StateSelect", literal]);
+    if tree.scope_tree.predefined_member(&path) != Some(target) {
+        let class = tree.get_class_by_def_id(target)?;
+        let ast::EnumDefinition::Explicit(declared) = class.enumeration.as_ref()? else {
+            return None;
+        };
+        let (_, expected) = rumoca_core::PREDEFINED_ENUM_LITERALS
+            .iter()
+            .find(|(name, _)| *name == "StateSelect")?;
+        if !declared
+            .iter()
+            .map(|item| item.ident.text.as_ref())
+            .eq(expected.iter().copied())
+        {
+            return None;
+        }
     }
-    None
+    state_select_from_modelica_literal(literal)
 }
 
 /// Parse an MLS predefined `StateSelect` enumeration literal name.

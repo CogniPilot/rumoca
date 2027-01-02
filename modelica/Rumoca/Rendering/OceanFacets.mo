@@ -131,4 +131,9 @@ package OceanFacets "Small wind-driven facet slopes independent of the displaced
     slopeX=.076*d.along*gust.fraction;
     slopeY=.047*d.across*gust.fraction;
   end WindFacets;
+  annotation(Documentation(info="<html>
+<p>Use the integer lattice coordinates in <code>FacetSeed</code> to reproduce the same two
+offsets at a shared vertex. These fine slopes affect reflected light independently of the
+height used for the waterline.</p>
+</html>"));
 end OceanFacets;

@@ -4244,3 +4244,80 @@ case_id = 'inst_059_imported_function_shadows_a_predefined_name_and_dot_reaches_
 test_file = 'tests/integration/inst_lookup_contracts.rs'
 kind = 'Sim'
 outcome = 'Accept'
+
+[[cases]]
+contract_id = 'INST-059'
+case_id = 'absolute_type_name_cannot_resolve_to_shadowing_class'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Sim'
+outcome = 'Accept'
+
+[[cases]]
+contract_id = 'TYPE-034'
+case_id = 'scalar_constant_power_cannot_wrap_integer_exponent'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Sim'
+outcome = 'Accept'
+
+[[cases]]
+contract_id = 'INST-059'
+case_id = 'user_connections_namespace_preserves_call_assertion'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Sim'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'ARR-005'
+case_id = 'invalid_connector_subscript_rejects_before_flatten'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Compile'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'PKG-005'
+case_id = 'inherited_qualified_names_remain_in_strict_source_closure'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Sim'
+outcome = 'Accept'
+
+[[cases]]
+contract_id = 'LEX-002'
+case_id = 'top_level_final_and_raw_quoted_identifier_are_distinct_source_facts'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Parse'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'UNIT-001'
+case_id = 'evaluated_unit_metadata_and_empty_overrides_are_not_source_spelling'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Compile'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'TYPE-027'
+case_id = 'sibling_redeclarations_compare_corresponding_conditions_and_default_variability'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Compile'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'TYPE-029'
+case_id = 'sibling_enumeration_interfaces_must_keep_literal_order'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Compile'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'EQN-026'
+case_id = 'deferred_connection_guard_cannot_union_exclusive_branches'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Compile'
+outcome = 'Reject'
+
+[[cases]]
+contract_id = 'ARR-005'
+case_id = 'compact_connect_family_must_validate_every_coordinate_before_pairing'
+test_file = '../rumoca/tests/suite_core/frontend_adversarial_regressions.rs'
+kind = 'Compile'
+outcome = 'Reject'

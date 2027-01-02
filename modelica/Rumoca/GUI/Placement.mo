@@ -193,4 +193,9 @@ package Placement "Select a world, an entity and a starting point from installed
     y = north+slot*stepNorth;
     blocked = noEvent(if (occupiedEast-x)^2+(occupiedNorth-y)^2 < 5^2 then 1 else 0);
   end SpawnSlot;
+  annotation(Documentation(info="<html>
+<p>An installed entity can have several adapters with different service requirements. Use the
+service status to distinguish an unchecked choice from a missing world service before
+presenting a launch option.</p>
+</html>"));
 end Placement;

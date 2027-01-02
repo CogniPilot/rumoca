@@ -17,6 +17,11 @@ package FrameSensor "Camera depth recording and block optical flow"
     upper=noEvent(floor(mm/256));
     low=(mm-256*upper)/255;
     high=upper/255;
+    annotation(Documentation(info="<html>
+<p>Use the same near and far planes in metres as the camera. For depths that fit in two bytes,
+recover millimetres as <code>255*(low + 256*high)</code> before rounding. A cleared pixel
+returns two zeros. The conversion does not clamp distances to 65535 mm.</p>
+</html>"));
   end DepthPixel;
 
   model Tile "Downward camera correlation grid"
@@ -96,4 +101,9 @@ package FrameSensor "Camera depth recording and block optical flow"
     confidence=min(1,max(0,(second-low)*35))*min(1,max(0,1-low/0.13));
     quality=noEvent(if max(abs(bestX),abs(bestY))>=search then 0 else confidence);
   end Estimate;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.Rendering.FrameSensor.DepthPixel\">DepthPixel</a> to save
+depth separately from image intensity. The optical flow layout uses pixel units and defaults
+to <code>grid=3</code>, <code>patch=3</code> and <code>search=7</code>.</p>
+</html>"));
 end FrameSensor;

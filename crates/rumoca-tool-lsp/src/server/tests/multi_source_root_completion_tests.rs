@@ -1,39 +1,4 @@
 use super::*;
-use rumoca_compile::compile::reset_session_cache_stats;
-use serde::Deserialize;
-use std::path::Path;
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LoggedCompletionTimingSummary {
-    requested_edit_epoch: u64,
-    request_was_stale: bool,
-    #[serde(default)]
-    semantic_layer: String,
-    session_cache_delta: rumoca_compile::compile::SessionCacheStatsSnapshot,
-}
-
-async fn assert_two_completions_contain_label<F>(
-    server: &ModelicaLanguageServer,
-    mut request: F,
-    label: &str,
-) where
-    F: FnMut() -> CompletionParams,
-{
-    for response in [request(), request()] {
-        let response = server
-            .completion(response)
-            .await
-            .expect("completion should succeed");
-        let Some(CompletionResponse::Array(items)) = response else {
-            panic!("expected array completion response");
-        };
-        assert!(
-            items.iter().any(|item| item.label == label),
-            "namespace completion should include {label}"
-        );
-    }
-}
 
 fn assert_multi_source_root_namespace_timing(
     cold: &LoggedCompletionTimingSummary,
@@ -44,28 +9,6 @@ fn assert_multi_source_root_namespace_timing(
     assert!(!warm.request_was_stale);
     assert_eq!(cold.semantic_layer, "package_def_map");
     assert_eq!(warm.semantic_layer, "package_def_map");
-}
-
-fn read_jsonl<T: serde::de::DeserializeOwned>(path: &Path) -> Vec<T> {
-    let contents = std::fs::read_to_string(path).expect("timing file should exist");
-    contents
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).expect("valid timing json"))
-        .collect()
-}
-
-fn write_test_source_root(root: &Path, package_name: &str) -> PathBuf {
-    let lib = root.join(package_name);
-    std::fs::create_dir_all(&lib).expect("mkdir test source root");
-    std::fs::write(
-        lib.join("package.mo"),
-        format!(
-            "package {package_name}\n  model A\n    Real x;\n  equation\n    der(x) = 1;\n  end A;\nend {package_name};\n"
-        ),
-    )
-    .expect("write package.mo");
-    lib
 }
 
 #[test]
@@ -115,7 +58,7 @@ fn completion_warm_namespace_cache_reuse_with_multiple_source_root_paths() {
             context: None,
         };
 
-        assert_two_completions_contain_label(server, request, "A").await;
+        assert_completion_contains_label(server, request(), "A").await;
         {
             let loaded_source_roots = server.session.read().await.loaded_source_root_path_keys();
             assert!(
@@ -131,6 +74,7 @@ fn completion_warm_namespace_cache_reuse_with_multiple_source_root_paths() {
                 "first completion should load every remaining sibling source root in the same request"
             );
         }
+        assert_completion_contains_label(server, request(), "A").await;
     });
 
     let entries: Vec<LoggedCompletionTimingSummary> = read_jsonl(&timing_path);

@@ -12,6 +12,8 @@
 //! never re-judged on absolute time. After rows changed, the shard's
 //! comparator tail runs again (`verify msl-parity --refresh-parity`).
 
+mod flushed_control;
+
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use rumoca_msl_quality::snapshot::{crossed_links, previous_states};
@@ -23,8 +25,6 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-mod flushed_control;
 
 /// The file a shard's re-measurements are recorded in.
 pub(crate) const REMEASURED_FILE: &str = "msl_remeasured.json";

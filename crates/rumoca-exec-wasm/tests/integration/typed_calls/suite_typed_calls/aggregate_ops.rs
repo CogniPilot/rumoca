@@ -189,6 +189,21 @@ fn diagonals_place_each_element_on_the_main_diagonal() {
 }
 
 #[test]
+fn diagonal_refuses_a_result_too_large_for_the_target_frame() {
+    // The square fits the checked cell count, but its byte span cannot fit Wasm32.
+    let n = 32_768;
+    let (table, site) = owner(
+        vec![tensor(integer_scalar(), &[n])],
+        tensor(integer_scalar(), &[n, n]),
+        |b, v| b.diagonal(v[0], span(9332)),
+    );
+    assert!(matches!(
+        compile_pure_call_wasm(&table, &site),
+        Err(TypedCallCompileError::SizeLimit)
+    ));
+}
+
+#[test]
 fn concatenations_interleave_operand_blocks_in_row_major_order() {
     let row = tensor(real_scalar(), &[1, 3]);
     let block = tensor(real_scalar(), &[2, 3]);

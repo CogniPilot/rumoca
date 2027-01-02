@@ -13,4 +13,9 @@ algorithm
     assert(raw[i]>=-Modelica.Constants.Integer_inf-1.0 and raw[i]<=Modelica.Constants.Integer_inf,"Integer element out of range");
     values[i]:=integer(raw[i]);
   end for;
+  annotation(Documentation(info="<html>
+<p>Use integer or Boolean arrays. Each value must fit the Modelica Integer range. The result
+is a vector in storage order. Use <a href=\"modelica://Rumoca.IO.NumPy.readReal\">readReal</a>
+for floating-point input.</p>
+</html>"));
 end readInteger;

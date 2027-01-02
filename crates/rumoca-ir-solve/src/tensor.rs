@@ -13,6 +13,7 @@ pub use matrix_pullback::{AdjointMatrixProduct, DirectMatrixPullback, MatrixPull
 mod ordinal_image;
 pub use ordinal_image::AffineOutputOrdinalImage;
 mod source_view;
+mod wire;
 
 pub use dispatch_geometry::{
     DispatchBounds, NativeDispatchEntry, NativeDispatchError, NativeDispatchFamily,
@@ -237,12 +238,7 @@ impl TensorOutputMap {
         let dimension_strides =
             aggregate_affine_index_strides(&self.strides, domain.binders.len())?;
         for (dimension, stride) in dimension_strides.into_iter().enumerate() {
-            let delta = i128::from(output_ordinal_delta(
-                dimension,
-                domain,
-                base_tuple,
-                index_tuple,
-            ));
+            let delta = output_ordinal_delta(dimension, domain, base_tuple, index_tuple);
             let offset = delta
                 .checked_mul(stride)
                 .ok_or(TensorOutputMapError::OutputIndexOverflow)?;
@@ -287,6 +283,9 @@ fn aggregate_affine_index_strides(
 fn dense_domain_output_strides(
     domain: &StructuredIndexDomain,
 ) -> Result<Vec<AffineStencilIndexStrideTerm>, TensorOutputMapError> {
+    if domain.scalar_count().map_err(domain_error)? == 0 {
+        return Ok(Vec::new());
+    }
     let mut later_count = 1usize;
     let mut terms = Vec::new();
     for (dimension, binder) in domain.binders.iter().enumerate().rev() {
@@ -312,9 +311,9 @@ fn output_ordinal_delta(
     domain: &StructuredIndexDomain,
     base_tuple: &[i64],
     index_tuple: &[i64],
-) -> i64 {
-    let step = domain.binders[dimension].step;
-    (index_tuple[dimension] - base_tuple[dimension]) / step
+) -> i128 {
+    let step = i128::from(domain.binders[dimension].step);
+    (i128::from(index_tuple[dimension]) - i128::from(base_tuple[dimension])) / step
 }
 
 fn binder_value_count(binder: &rumoca_core::StructuredIndexBinder) -> Option<usize> {
@@ -341,7 +340,7 @@ fn binder_value_count(binder: &rumoca_core::StructuredIndexBinder) -> Option<usi
 }
 
 /// A single tensor-level compute node.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub enum ComputeNode {
     /// Existing scalar op rows — all current behavior lives here.
     ScalarPrograms(ScalarProgramBlock),
@@ -656,6 +655,68 @@ pub(super) fn output_index_overflow(
     }
 }
 
+/// Re-establish that every omitted matrix cell is identically zero in the
+/// exact ordered setup program. Full is conservative and needs no scan.
+/// For sparse claims, literal zero definitions survive only intervening
+/// writes to other register ranges. All destination ranges come from the
+/// canonical register-write grammar.
+/// This is intentionally conservative: no runtime value proves sparsity.
+fn validate_matrix_pattern<'a>(
+    rows: usize,
+    columns: usize,
+    start: Reg,
+    ops: impl Iterator<Item = &'a LinearOp>,
+    pattern: &StructuralPattern,
+    context: &str,
+    node_index: usize,
+    span: Span,
+) -> Result<(), SolveProblemShapeContractError> {
+    let refusal = || SolveProblemShapeContractError::ContinuousRefreshOwner {
+        detail: format!(
+            "{context}: tensor node {node_index} at {span:?} has a sparse pattern not proved by its operand program"
+        ),
+    };
+    if usize::try_from(pattern.rows()).ok() != Some(rows)
+        || usize::try_from(pattern.columns()).ok() != Some(columns)
+    {
+        return Err(refusal());
+    }
+    if matches!(pattern.view(), StructuralPatternView::Full) {
+        return Ok(());
+    }
+    let count = rows.checked_mul(columns).ok_or_else(refusal)?;
+    // The following representations have exact nonzero cardinality. The
+    // affine and stacked upper bounds are not exact; they cannot establish
+    // omitted cells through a cardinality comparison.
+    if matches!(
+        pattern.view(),
+        StructuralPatternView::Affine { .. } | StructuralPatternView::Stacked { .. }
+    ) {
+        return Err(refusal());
+    }
+    let omitted = count
+        .checked_sub(pattern.nonzero_upper_bound().ok_or_else(refusal)?)
+        .ok_or_else(refusal)?;
+    // Count only exact final zero definitions within this operand. This does
+    // not construct a dense bitmap proportional to an untrusted matrix size.
+    let zeros = crate::structural_pattern::final_exact_zero_registers(ops);
+    let proved = zeros
+        .into_iter()
+        .filter(|&reg| {
+            let Some(offset) = reg.checked_sub(start).map(|v| v as usize) else {
+                return false;
+            };
+            offset < count
+                && !pattern.contains((offset / columns) as u32, (offset % columns) as u32)
+        })
+        .count();
+    if proved == omitted {
+        Ok(())
+    } else {
+        Err(refusal())
+    }
+}
+
 impl ComputeNode {
     pub fn validate_shape_contract(
         &self,
@@ -664,7 +725,19 @@ impl ComputeNode {
     ) -> Result<(), SolveProblemShapeContractError> {
         match self {
             ComputeNode::ScalarPrograms(_) => {}
-            ComputeNode::MatMul { m, k, n, span, .. } => {
+            ComputeNode::MatMul {
+                m,
+                k,
+                n,
+                span,
+                lhs_ops,
+                rhs_ops,
+                lhs_start,
+                rhs_start,
+                lhs_pattern,
+                rhs_pattern,
+                ..
+            } => {
                 if *m == 0 || *k == 0 || *n == 0 {
                     return Err(SolveProblemShapeContractError::ZeroTensorDimension {
                         context: context.to_string(),
@@ -673,8 +746,35 @@ impl ComputeNode {
                         span: *span,
                     });
                 }
+                validate_matrix_pattern(
+                    *m,
+                    *k,
+                    *lhs_start,
+                    lhs_ops.iter().chain(rhs_ops),
+                    lhs_pattern,
+                    context,
+                    node_index,
+                    *span,
+                )?;
+                validate_matrix_pattern(
+                    *k,
+                    *n,
+                    *rhs_start,
+                    lhs_ops.iter().chain(rhs_ops),
+                    rhs_pattern,
+                    context,
+                    node_index,
+                    *span,
+                )?;
             }
-            ComputeNode::LinSolve { n, span, .. } => {
+            ComputeNode::LinSolve {
+                n,
+                span,
+                setup_ops,
+                matrix_start,
+                matrix_pattern,
+                ..
+            } => {
                 if *n == 0 {
                     return Err(SolveProblemShapeContractError::ZeroTensorDimension {
                         context: context.to_string(),
@@ -683,6 +783,16 @@ impl ComputeNode {
                         span: *span,
                     });
                 }
+                validate_matrix_pattern(
+                    *n,
+                    *n,
+                    *matrix_start,
+                    setup_ops.iter(),
+                    matrix_pattern,
+                    context,
+                    node_index,
+                    *span,
+                )?;
             }
             ComputeNode::Map { .. } | ComputeNode::AffineStencil { .. } => {
                 validate_affine_compute_node(self, context, node_index)?;
@@ -1095,7 +1205,11 @@ impl<'de> Deserialize<'de> for ComputeBlock {
         }
 
         let wire = Wire::deserialize(deserializer)?;
-        Ok(Self { nodes: wire.nodes })
+        let block = Self { nodes: wire.nodes };
+        block
+            .validate_shape_contract("ComputeBlock wire")
+            .map_err(serde::de::Error::custom)?;
+        Ok(block)
     }
 }
 

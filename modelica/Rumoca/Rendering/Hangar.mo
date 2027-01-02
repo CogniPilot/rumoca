@@ -92,4 +92,9 @@ package Hangar "Airfield buildings from mapped use, shape and aircraft access"
     radius = min(30,max(8,clearance*1.9));
     power = min(1250,max(150,clearance*span*1.8));
   end Structure;
+  annotation(Documentation(info="<html>
+<p><code>Access</code> expects wall width and distances to pavement in metres. In
+<code>Survey</code> an explicit building tag takes precedence over a name match, which helps
+distinguish a passenger terminal from a storage building.</p>
+</html>"));
 end Hangar;

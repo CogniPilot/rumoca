@@ -3,14 +3,18 @@ within Rumoca.ReinforcementLearning;
 package Examples "Small environments for learning the policy training interface"
   import FO = Rumoca.ReinforcementLearning.FirstOrderPolicyOptimization;
 
-  function resetPoint
+  function resetPoint "Start the point at the origin with a zero step count"
     extends Reset;
   algorithm
     state := {0,0};
     observation := {state[1]};
+    annotation(Documentation(info="<html>
+<p>Use two state entries and one observation. Reset sets position and elapsed steps to zero
+and exposes only position. The same initial state is used for every episode.</p>
+</html>"));
   end resetPoint;
 
-  function stepPoint
+  function stepPoint "Advance the point and score its squared distance from one"
     extends Step;
   algorithm
     nextState := {state[1]+0.2*action[1],state[2]+1};
@@ -18,6 +22,11 @@ package Examples "Small environments for learning the policy training interface"
     reward := -(1-nextState[1])^2;
     terminal := nextState[2] >= 3;
     succeeded := true;
+    annotation(Documentation(info="<html>
+<p>Each call adds 0.2 times the scalar action to position. The reward is minus the squared
+distance from the new position to 1. From reset, action 1 gives observation 0.2 and reward
+−0.64. The third step ends the episode.</p>
+</html>"));
   end stepPoint;
 
   function reversePoint "Include both routes from position to the next decision"
@@ -28,6 +37,11 @@ package Examples "Small environments for learning the policy training interface"
     positionSeed := nextStateSeed[1]+observationSeed[1]+2*rewardSeed*(1-state[1]-0.2*action[1]);
     stateGradient := {positionSeed,nextStateSeed[2]};
     actionGradient := {0.2*positionSeed};
+    annotation(Documentation(info="<html>
+<p>Accumulate derivatives through both the reported position and the next state. With only a
+unit reward seed, zero initial position and action 1, the position derivative is 1.6 and the
+action derivative is 0.32. The clock passes its state seed through unchanged.</p>
+</html>"));
   end reversePoint;
 
   model FirstOrderPoint "Train an affine policy through point dynamics"
@@ -63,4 +77,12 @@ weights and per-update training metrics. You can change the number of
 rollouts without changing either environment function.</p>
 </html>"));
   end PointControl;
+  annotation(Documentation(info="<html>
+<p>The point has two state entries, position and elapsed steps. Only position is observable.
+Compare
+<a href=\"modelica://Rumoca.ReinforcementLearning.Examples.PointControl\">PointControl</a>
+with
+<a href=\"modelica://Rumoca.ReinforcementLearning.Examples.FirstOrderPoint\">FirstOrderPoint</a>
+to see which extra derivative information a differentiable environment must supply.</p>
+</html>"));
 end Examples;

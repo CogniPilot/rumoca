@@ -19,4 +19,5 @@ equation
   i_C = C*der(V);
   i_L = i_R + i_C;
   L*der(i_L) = Vs - V;
+  annotation(Documentation(info="<html><p>A 24 V step at 0.5 s drives an inductor in series with a parallel resistor and capacitor. Plot V in volts and i_L in amperes. Check that the inductor current equals the sum of the two branch currents.</p></html>"));
 end SwitchedRLC;

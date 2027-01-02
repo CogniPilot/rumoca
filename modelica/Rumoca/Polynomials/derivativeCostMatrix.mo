@@ -24,4 +24,11 @@ algorithm
       end if;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Multiply the returned matrix on the left and right by the transposed coefficient
+vector and the coefficient vector respectively. The result integrates the squared
+derivative from zero to the interval length. For <code>p(t) = 1 + 2t</code>, the first
+derivative is 2, so the cost over three seconds is 12 in squared derivative units
+times seconds.</p>
+</html>"));
 end derivativeCostMatrix;

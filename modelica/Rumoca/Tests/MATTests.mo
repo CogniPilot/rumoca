@@ -1,6 +1,6 @@
 within Rumoca.Tests;
 model MATTests "MAT byte buffers, append semantics and a read-only source implemented in Modelica"
-  package MemoryFiles
+  package MemoryFiles "Read a fixed MAT record from memory"
     extends Rumoca.IO.PartialFileIO;
     constant Integer expected[72]={
       0,0,0,0, 2,0,0,0, 3,0,0,0, 0,0,0,0, 4,0,0,0, 70,70,84,0,
@@ -15,8 +15,19 @@ model MATTests "MAT byte buffers, append semantics and a read-only source implem
     algorithm
       bytes:={expected[offset+i] for i in 1:length};
     end readRange;
+    annotation(Documentation(info="<html>
+<p>This read-only test source returns a fixed 72-byte MAT record for a 2 by 3 matrix. Byte
+offsets start at zero, so a read of length one at offset zero selects
+<code>expected[1]</code>.</p>
+</html>"));
   end MemoryFiles;
-  package MemoryIO = Rumoca.IO(redeclare package FileIO = MemoryFiles);
+  package MemoryIO = Rumoca.IO(redeclare package FileIO = MemoryFiles)
+    "Run matrix readers with an in-memory byte source"
+    annotation(Documentation(info="<html>
+<p>This instance of <a href=\"modelica://Rumoca.IO\">IO</a> binds the byte source to
+<a href=\"modelica://Rumoca.Tests.MATTests.MemoryFiles\">MemoryFiles</a>. It exercises the
+ordinary matrix readers against a fixed byte array without opening a local file.</p>
+</html>"));
   function checkLayouts "Check replacement, level 5 tags, name padding and the compressed payload"
     import Rumoca.IO.Bytes;
     import Rumoca.IO.MAT;
@@ -55,4 +66,9 @@ algorithm
     assert(MemoryIO.Bytes.fileSize("memory://fixtures/matrix")==72,"Incorrect byte count");
     assert(max(abs(MemoryIO.Bytes.readRange("memory://fixtures/matrix",20,4)-{70,70,84,0}))==0,"Incorrect name bytes");
   end when;
+  annotation(Documentation(info="<html>
+<p>Compare the encoded v4 record against fixed bytes supplied by an in-memory file adapter.
+The update test replaces the middle matrix, preserving its neighbours. The Level 5 checks also
+inspect tag lengths and name padding.</p>
+</html>"));
 end MATTests;

@@ -415,7 +415,7 @@ impl<'a> TangentBuilder<'a> {
             ast::Expression::Parenthesized { inner, .. } => self.rank(inner),
             ast::Expression::Unary { rhs, .. } => self.rank(rhs),
             ast::Expression::ComponentReference(comp) => self.reference_rank(comp),
-            ast::Expression::Array { elements, .. } => self.array_rank(elements),
+            ast::Expression::Array { elements, kind, .. } => self.array_rank(elements, *kind),
             ast::Expression::If {
                 branches,
                 else_branch,
@@ -439,12 +439,24 @@ impl<'a> TangentBuilder<'a> {
     }
 
     /// An array literal's rank: one more than the common rank of its elements.
-    fn array_rank(&self, elements: &[ast::Expression]) -> Option<usize> {
+    fn array_rank(
+        &self,
+        elements: &[ast::Expression],
+        kind: rumoca_core::ArrayConstructor,
+    ) -> Option<usize> {
         let rank = self.rank(elements.first()?)?;
-        elements
-            .iter()
-            .all(|element| self.rank(element) == Some(rank))
-            .then_some(rank + 1)
+        if kind == rumoca_core::ArrayConstructor::Array {
+            elements
+                .iter()
+                .all(|element| self.rank(element) == Some(rank))
+                .then_some(rank + 1)
+        } else {
+            let promoted = rank.max(2);
+            elements
+                .iter()
+                .all(|element| self.rank(element).map(|rank| rank.max(2)) == Some(promoted))
+                .then_some(promoted)
+        }
     }
 
     /// The rank a reference leaves after its subscripts.
@@ -514,7 +526,7 @@ impl<'a> TangentBuilder<'a> {
             ast::Expression::Parenthesized { inner, .. } => self.derivative(inner),
             ast::Expression::Unary { op, rhs, .. } => self.unary_derivative(op, rhs),
             ast::Expression::Binary { op, lhs, rhs, .. } => self.binary_derivative(op, lhs, rhs),
-            ast::Expression::Array { elements, .. } => self.array_derivative(elements),
+            ast::Expression::Array { elements, kind, .. } => self.array_derivative(elements, *kind),
             ast::Expression::If {
                 branches,
                 else_branch,
@@ -715,13 +727,30 @@ impl<'a> TangentBuilder<'a> {
                 ),
             ));
         }
+        // Source literals 0 and 1 need no derivative exponent operation.
+        // The ordinary primal expression still evaluates at its source point.
+        if let ast::Expression::Terminal { token, .. } = rhs
+            && let Ok(exponent) = token.text.parse::<f64>()
+        {
+            if exponent == 0.0 {
+                return Ok(None);
+            }
+            if exponent == 1.0 {
+                return Ok(Some(left));
+            }
+        }
         let times = if elementwise { ".*" } else { "*" };
         Ok(Some(format!(
-            "({rhs}) {times} (({lhs}) {power} (({rhs}) - 1)) {times} ({left})"
+            "(if ({rhs}) == 0 then {} else ({rhs}) {times} (({lhs}) {power} (({rhs}) - 1)) {times} ({left}))",
+            zero_like(lhs)
         )))
     }
 
-    fn array_derivative(&mut self, elements: &[ast::Expression]) -> Refusable<Slope> {
+    fn array_derivative(
+        &mut self,
+        elements: &[ast::Expression],
+        kind: rumoca_core::ArrayConstructor,
+    ) -> Refusable<Slope> {
         let mut slopes = Vec::with_capacity(elements.len());
         let mut moving = false;
         for element in elements {
@@ -736,7 +765,12 @@ impl<'a> TangentBuilder<'a> {
         if !moving {
             return Ok(None);
         }
-        Ok(Some(format!("{{{}}}", slopes.join(", "))))
+        let (open, separator, close) = match kind {
+            rumoca_core::ArrayConstructor::Array => ("{", ", ", "}"),
+            rumoca_core::ArrayConstructor::Horizontal => ("[", ", ", "]"),
+            rumoca_core::ArrayConstructor::Vertical => ("[", "; ", "]"),
+        };
+        Ok(Some(format!("{open}{}{close}", slopes.join(separator))))
     }
 
     fn if_derivative(

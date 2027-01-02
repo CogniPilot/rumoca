@@ -17,6 +17,7 @@ pub(crate) trait RefreshSource {
     /// The finite positive characteristic scale of one solver variable, the
     /// scale the linked algebraic projection uses.
     fn solver_variable_scale(&self, index: usize) -> f64;
+    fn solver_variable_nominal(&self, index: usize) -> f64;
     /// The dependency levels of the parameter bindings the kernel settles.
     fn parameter_binding_levels(&self) -> usize;
     /// Who orders the continuous-time evaluations of the rendered kernel.
@@ -55,6 +56,9 @@ impl RefreshSource for solve::fmi::FmiCCodegenView {
     }
     fn solver_variable_scale(&self, index: usize) -> f64 {
         Self::solver_variable_scale(self, index)
+    }
+    fn solver_variable_nominal(&self, index: usize) -> f64 {
+        Self::solver_variable_nominal(self, index)
     }
     fn parameter_binding_levels(&self) -> usize {
         Self::parameter_binding_levels(self)
@@ -111,6 +115,9 @@ impl RefreshSource for AdmittedSolveModel<'_> {
     }
     fn solver_variable_scale(&self, index: usize) -> f64 {
         self.model.solver_variable_scale(index)
+    }
+    fn solver_variable_nominal(&self, index: usize) -> f64 {
+        self.model.solver_variable_nominal(index)
     }
     fn parameter_binding_levels(&self) -> usize {
         self.bindings.levels()

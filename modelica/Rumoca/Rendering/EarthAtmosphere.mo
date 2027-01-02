@@ -613,4 +613,9 @@ package EarthAtmosphere "Spatial sampling, visibility and transport for local at
     green = gain*(airG + (1 - airAlpha)*g);
     blue = gain*(airB + (1 - airAlpha)*b);
   end DisplayLayer;
+  annotation(Documentation(info="<html>
+<p><code>NoiseSite</code> maps spatial samples into a periodic field with 64 cells per axis.
+For repeated views of the same cloud, keep the octave and spatial reference fixed as the eye
+moves.</p>
+</html>"));
 end EarthAtmosphere;

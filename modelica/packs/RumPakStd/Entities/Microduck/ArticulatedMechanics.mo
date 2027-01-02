@@ -370,4 +370,8 @@ package ArticulatedMechanics "Reduced-coordinate mechanics of the 15-hinge Micro
       velocity,acceleration,force,jointDamping,step,useSparseInertia);
     positionNext := Integrator.floatingPositionStep(position,velocityNext,step);
   end integrateWith;
+  annotation(Documentation(info="<html>
+<p>Use <code>geometry</code> to assemble body mass properties and joint axes for the 15
+hinges. Keep the same hinge order when pairing the reduced coordinates with joint loads.</p>
+</html>"));
 end ArticulatedMechanics;

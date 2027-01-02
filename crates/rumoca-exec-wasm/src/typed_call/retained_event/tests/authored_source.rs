@@ -31,7 +31,7 @@ end RetainedWarning;
     )
     .unwrap()
     .into_model();
-    let source = solve::SolveExecutionSource::new(model);
+    let source = solve::SolveExecutionSource::new(model).unwrap();
     let program = (0..source.model().problem.events.action_conditions.row_count())
         .filter_map(|index| {
             source.event_program(solve::RetainedAssertionSource::ActionConditions, index)

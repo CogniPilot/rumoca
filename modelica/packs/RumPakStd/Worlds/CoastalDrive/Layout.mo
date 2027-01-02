@@ -33,4 +33,13 @@ package Layout "Shared terrain dimensions in local east, north and up metres"
       height := RumPakStd.Worlds.City.Layout.elevation(east,north);
     end if;
   end elevation;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.CoastalDrive.Layout.shoreEast\">shoreEast</a>
+gives the east coordinate of the zero-height contour in metres. At north zero it
+passes through east 158 m. The water level is lower, at −0.5 m.</p>
+<p><a href=\"modelica://RumPakStd.Worlds.CoastalDrive.Layout.elevation\">elevation</a>
+combines inland hills and an offshore slope. Inside the downtown rectangle it uses
+<a href=\"modelica://RumPakStd.Worlds.City.Layout.elevation\">elevation</a> so both
+worlds share the street surface.</p>
+</html>"));
 end Layout;

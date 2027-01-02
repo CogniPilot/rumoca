@@ -95,4 +95,12 @@ package KeeperStructure "Contact skins of the keeper's house, gallery, porch and
     z=deck+noEvent(if level<.5 then 0 elseif level<1.5 then K.landing else 13.3);
     thickness=noEvent(if level<.5 then deck-footing elseif level<1.5 then .24 else 13.3-K.landing);
   end Tier;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.KeeperStructure.Plate\">Plate</a>
+for floor and pitched roof panel corners in the
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.KeeperHouse\">KeeperHouse</a> frame.
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.KeeperStructure.Tier\">Tier</a>
+splits each octagonal support into a rectangular strip and tapered shoulders, so its
+bounding rectangle includes corners outside the support.</p>
+</html>"));
 end KeeperStructure;

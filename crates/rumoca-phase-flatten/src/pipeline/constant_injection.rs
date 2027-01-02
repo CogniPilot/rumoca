@@ -1,19 +1,25 @@
+mod assertion_levels;
+mod component_binding_values;
+#[cfg(test)]
+mod constant_folding_tests;
+mod context;
+mod function_resolution;
+#[cfg(test)]
+mod lookup_scope_tests;
+mod parameter_inventory;
+mod record_fields;
+mod structural_asserts;
+
 use super::*;
 use crate::record_constant_arrays::try_extract_record_array_constructor_constant;
 use crate::source_spans::required_location_span;
 use rumoca_eval_flat::constant::DeclaredScalar;
 
-mod assertion_levels;
-mod component_binding_values;
-mod context;
-mod function_resolution;
-mod parameter_inventory;
-mod record_fields;
-mod structural_asserts;
-
 pub(crate) use assertion_levels::{predefined_assertion_levels, settle_assertion_levels};
 pub(crate) use component_binding_values::collect_component_binding_values;
-pub(crate) use context::{ConstantOccurrenceId, Context, RecordConstructorInput};
+pub(crate) use context::{
+    ConstantOccurrenceId, Context, PackageConstantAmbiguity, RecordConstructorInput,
+};
 pub(crate) use function_resolution::resolve_function_name;
 pub(crate) use parameter_inventory::ParameterInventory;
 use record_fields::{
@@ -536,9 +542,14 @@ pub(crate) fn eval_const_real_function_with_scope(
     if args.len() == 1
         && let Some(function) = rumoca_core::BuiltinFunction::from_name(fn_name)
         && let Some(arg) = eval(&args[0])
-        && let Some(value) = rumoca_core::apply_scalar_unary_math(function, arg)
     {
-        return Some(value);
+        if ctx
+            .predefined_intrinsics
+            .shadowed(function, fn_name, comp.target_def_id())
+        {
+            return None;
+        }
+        return rumoca_eval_ast::real_domain::fold_unary(function, arg);
     }
     if args.len() == 2
         && let Some(function) = rumoca_core::BuiltinFunction::from_name(fn_name)
@@ -554,7 +565,6 @@ pub(crate) fn eval_const_real_function_with_scope(
         }
         "abs" if args.len() == 1 => eval(&args[0]).map(f64::abs),
         "sign" if args.len() == 1 => eval(&args[0]).map(rumoca_core::modelica_sign),
-        "sqrt" if args.len() == 1 => eval(&args[0]).map(f64::sqrt),
         _ => None,
     }
 }
@@ -1853,9 +1863,3 @@ pub(crate) fn collect_function_calls_from_expression(
     };
     let _ = collector.visit_expression(expr);
 }
-
-#[cfg(test)]
-mod constant_folding_tests;
-
-#[cfg(test)]
-mod lookup_scope_tests;

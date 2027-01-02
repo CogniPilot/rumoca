@@ -676,3 +676,54 @@ fn world_offences_finds_an_entity_in_a_world_and_a_world_that_is_one() {
         ]
     );
 }
+
+/// A directory package must enumerate every directly stored class/subpackage.
+#[test]
+fn nested_directory_packages_list_every_child() {
+    fn check(dir: &std::path::Path) {
+        let entries = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        let children = entries
+            .iter()
+            .filter_map(|path| {
+                if path.is_dir() && path.join("package.mo").is_file() {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_string)
+                } else if path.extension().is_some_and(|ext| ext == "mo")
+                    && path.file_name().is_some_and(|name| name != "package.mo")
+                {
+                    path.file_stem()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_string)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        if dir.join("package.mo").is_file() && !children.is_empty() {
+            let order = fs::read_to_string(dir.join("package.order"))
+                .unwrap_or_else(|error| panic!("{} needs package.order: {error}", dir.display()));
+            let names = order
+                .lines()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .collect::<std::collections::HashSet<_>>();
+            for child in children {
+                assert!(
+                    names.contains(child.as_str()),
+                    "{} missing {child} in package.order",
+                    dir.display()
+                );
+            }
+        }
+        for path in entries {
+            if path.is_dir() && path.join("package.mo").is_file() {
+                check(&path);
+            }
+        }
+    }
+    check(&modelica_root());
+}

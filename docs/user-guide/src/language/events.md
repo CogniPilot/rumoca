@@ -1,14 +1,17 @@
 # Events and Discrete Behavior
 
-Physical models often mix continuous dynamics with discrete switching:
-impacts, controllers that sample, valves that open. Modelica expresses these
-with *events*, and the solver locates them precisely instead of stepping
-blindly past them.
+A falling ball changes velocity at impact. A sampled controller changes
+its output at scheduled times. Between those events the continuous
+states evolve according to differential equations.
 
 ## When Equations and reinit
 
 A `when` equation activates at the instant its condition becomes true. The
-classic example is the bouncing ball, which reverses its velocity at impact:
+classic example is the bouncing ball, which reverses its velocity at impact.
+This version of the [quick start](../getting-started/quickstart.md)
+gives the restitution coefficient its own parameter `e`. Reducing `e`
+lowers the rebound height. For example, with `e = 0.8`, the ball leaves
+the ground with 64% of the kinetic energy it had just before impact.
 
 ```modelica,interactive
 model Ball
@@ -31,9 +34,11 @@ end Ball;
 - `pre(v)` — the value of `v` immediately *before* the event.
 - `reinit(v, ...)` — restarts the state `v` from a new value.
 
-The solver detects the zero crossing of `x`, locates the impact time, applies
-the `reinit`, and continues. Run the example and zoom in on the velocity
-trace: each bounce is a clean jump, not a smoothed-over spike.
+Upward is positive. Before the first bounce the height in metres is
+`10 + t − 4.905 t²`. Its positive root is about 1.5334 s. The incoming
+velocity is about −14.04 m/s and the outgoing velocity is about
++11.23 m/s. Multiplying speed by `e = 0.8` leaves `e² = 0.64` of the
+kinetic energy. This idealization has no rolling or resting-contact model.
 
 [Sensitivities through a bounce](../simulation/bouncing-ball.md) shows how a
 small change in launch velocity shifts the impact time and changes the
@@ -62,7 +67,9 @@ end SampledControl;
 
 `u` is `discrete`: it changes only when the `when` fires and is held constant
 (zero-order hold) in between. Try shortening `Ts` toward continuous control,
-or raising `kp` until the loop rings.
+or increasing `kp` and comparing successive samples. At equilibrium
+`x = u = 2(1 − x)`, so both signals tend to 2/3 at the default gain.
+The remaining tracking error is expected with proportional feedback.
 
 ## Hysteresis with elsewhen
 
@@ -89,18 +96,19 @@ equation
 end Thermostat;
 ```
 
-This model pins `Solver = "rk-like"` in its experiment annotation: the
-explicit solver handles its rapid relay switching robustly, while the default
-implicit solver can currently stall on it (see
-[Solvers and Accuracy](../simulation/solvers.md)).
+The heater turns off above 22 °C and back on below 20 °C.
+Inside the band, its state depends on which threshold it crossed last.
+The example requests the explicit `rk-like` solver. Compare the switching
+times if you [change methods](../simulation/solvers.md).
 
 ## Conditional Expressions vs Events
 
-An `if`-expression inside an equation (`if on then heat else 0.0`) also
-generates events at its switch points so the integrator never smears across
-a discontinuity. When a discontinuity is harmless and you want to suppress
-event handling, Modelica provides `noEvent(...)`; `smooth(...)` asserts
-differentiability.
+An `if` expression selects a value. Only the selected arm is evaluated,
+and the arms must have compatible types. For example,
+`noEvent(if x >= 0 then sqrt(x) else 0.0)` avoids the negative square root.
+The guard supplies the domain check. `noEvent` suppresses event generation
+for the enclosed relations. Use it only when locating a crossing is
+unnecessary. `smooth` declares a degree of differentiability.
 
 ## Things to Keep In Mind
 
@@ -108,6 +116,5 @@ differentiability.
   states.
 - `pre(x)` is only meaningful for discrete-valued variables or at event
   instants.
-- Event-heavy models simulate best with explicit solvers today; pin
-  `Solver = "rk-like"` in the experiment annotation or pass
-  `--solver rk-like`.
+- Compare event times and values on both sides of a jump. Sampling more
+  frequently can help you see a transition without proving its accuracy.

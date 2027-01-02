@@ -39,4 +39,9 @@ package Cayley "Cayley (Gibbs/Rodrigues) chart, delta = 2*tan(theta/2)*axis; rea
   algorithm
     J_inv := identity(3) + LieGroups.SO3.Quat.wedge(g) + {{g[i] * g[j] for j in 1:3} for i in 1:3};
   end to_Quat_jacobian_inv;
+  annotation(Documentation(info="<html>
+<p>The local vector has length <code>2*tan(angle/2)</code> along the rotation axis. A
+quarter-turn gives length 2. A half-turn needs unbounded coordinates, so choose a
+nearby base before representing such rotations.</p>
+</html>"));
 end Cayley;

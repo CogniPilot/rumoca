@@ -76,4 +76,9 @@ package CourseTests "Scoring against fixed points independent of hull dynamics"
     end when;
     annotation(experiment(StopTime=1.3,Interval=.01));
   end Penalties;
+  annotation(Documentation(info="<html>
+<p>The triangle course isolates scoring from boat motion. Inspect the assertions in
+<a href=\"modelica://Rumoca.Tests.CourseTests.Suite\">Suite</a> to see how an early start,
+repeated contact and a crossing between samples affect a lap.</p>
+</html>"));
 end CourseTests;

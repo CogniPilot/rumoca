@@ -107,7 +107,7 @@ impl Model {
         model.problem.continuous.manifold_residual =
             solve::ComputeBlock::from_scalar_program_block(block.clone());
         model.artifacts.continuous.manifold_jacobian_v =
-            solve::ComputeBlock::from_scalar_program_block(block.clone());
+            solve::ComputeBlock::from_scalar_program_block(block.clone()).into();
         let plan = solve::AlgebraicProjectionPlan {
             blocks: (vec![solve::AlgebraicProjectionBlock {
                 rows: vec![2, 1, 0],

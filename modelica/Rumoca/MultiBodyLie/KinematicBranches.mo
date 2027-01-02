@@ -152,4 +152,15 @@ protected
     pose := cat(1,parent[1:3]+(offset+parent[4]*turn+cross(parent[5:7],turn)),
       Quat.product(parent[4:7],localRotation));
   end childPose;
+  annotation(Documentation(info="<html>
+<p>Compute <a href=\"modelica://Rumoca.MultiBodyLie.KinematicBranches.depths\">depths</a>
+and <a href=\"modelica://Rumoca.MultiBodyLie.KinematicBranches.leaves\">leaves</a> from
+the same parent array. Then give
+<a href=\"modelica://Rumoca.MultiBodyLie.KinematicBranches.paths\">paths</a> one row per
+leaf and enough columns for the longest root-to-leaf path. Ignore zero padding when
+indexing bodies.</p>
+<p>A shared ancestor occurs in multiple rows. Use
+<a href=\"modelica://Rumoca.MultiBodyLie.KinematicBranches.owners\">owners</a> when a
+body should be processed by a single branch.</p>
+</html>"));
 end KinematicBranches;

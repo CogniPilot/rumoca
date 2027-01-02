@@ -109,4 +109,9 @@ package MicroduckSceneTests "In-model contact and load sampling for the articula
     assert(abs(sparse[1] - 3.4) < 1e-14, "The sparse solve must use the assembled force");
     assert(abs(undamped[1] - 7) < 1e-14, "Without damping use the supplied acceleration");
   end ForceEulerStep;
+  annotation(Documentation(info="<html>
+<p>Start with <code>WorkshopRamp</code> for a finite sloping surface. <code>RampContact</code>
+checks whether the sampled plant sees the incline. Use <code>ForceEulerStep</code> to isolate
+impulse and damping conventions.</p>
+</html>"));
 end MicroduckSceneTests;

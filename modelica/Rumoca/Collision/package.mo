@@ -11,6 +11,9 @@ package Collision "Rigid-shape queries and balanced contact wrenches"
       "normalConstraintForce requires positive regularized inverse inertia");
     force := max(0, (referenceAcceleration - freeAcceleration) / (inverseMass + regularization));
     annotation(Documentation(info="<html>
+<p>With free acceleration -2 m/s², reference acceleration zero, inverse mass 0.5 per kg
+and zero regularization, the result is 4 N. Reversing the free acceleration gives zero
+because the contact can push but cannot pull.</p>
 <p>Minimizes the regularized quadratic acceleration objective over a single
 nonnegative normal force. The caller supplies the contact reference acceleration
 and regularization. See the frictionless case of
@@ -40,6 +43,12 @@ Interacting contacts and friction require a coupled solve.</p>
       "Witness point on shape a relative to the origin of the frame that owns a, resolved in the world frame";
     Real armB[3](each unit = "m")
       "Witness point on shape b relative to the origin of the frame that owns b, resolved in the world frame";
+    annotation(Documentation(info="<html>
+<p>The normal points from shape B toward shape A in world axes. Read <code>gap</code> in
+metres along that normal. Negative values mean penetration. Each arm starts at its own
+frame origin, so add the corresponding world origin before comparing witness
+positions.</p>
+</html>"));
   end ContactPoint;
 
   function planeSphere "Contact point of a sphere (shape a) with a plane fixed in the world (shape b): one point"
@@ -56,6 +65,12 @@ Interacting contacts and friction require a coupled solve.</p>
     armA := arm - radius * planeNormal;
     gap := (origin - planePoint) * planeNormal + armA * planeNormal;
     point := ContactPoint(gap = gap, n = planeNormal, armA = armA, armB = origin + armA - gap * planeNormal);
+    annotation(Documentation(info="<html>
+<p>For a horizontal plane through the origin, use a unit normal of {0,0,1}. With the
+sphere centre at its own frame origin 1.2 m above the plane and radius 0.5 m, the
+returned <a href=\"modelica://Rumoca.Collision.ContactPoint\">ContactPoint</a> has gap
+0.7 m. At height 0.4 m the gap is -0.1 m.</p>
+</html>"));
   end planeSphere;
 
   function planeSpheres "The sphere samples of a shape for the point-force model against a plane"

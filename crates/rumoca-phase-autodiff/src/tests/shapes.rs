@@ -382,3 +382,65 @@ end Probe;
         "the mirror case has the same shape obligation:\n{expanded}"
     );
 }
+
+#[test]
+fn tangent_matrix_concatenation_retains_each_axis() {
+    let source = r#"
+function columns
+ input Real x[2];
+ output Real y;
+protected
+ Real A[2,2];
+algorithm
+ A := [x,{2*x[1],3*x[2]}];
+ y := A[2,1];
+end columns;
+model Probe
+ parameter Real x[2]={0.3,0.7};
+ Real J[1,2]=jacobian(columns(x),x);
+end Probe;
+"#;
+    let expanded = expand(source);
+    assert!(expanded.contains("A_ad := [x_ad,"), "{expanded}");
+    assert!(!expanded.contains("A_ad := {x_ad,"), "{expanded}");
+    rumoca_phase_parse::parse_to_ast(&expanded, "generated.mo").unwrap();
+    let vertical = source.replace("[x,{2*x[1],3*x[2]}]", "[x[1],x[2];2*x[1],3*x[2]]");
+    let expanded = expand(&vertical);
+    let tangent = expanded
+        .lines()
+        .find(|line| line.contains("A_ad :="))
+        .unwrap();
+    assert!(
+        tangent.contains('[') && tangent.matches(';').count() >= 2,
+        "{tangent}"
+    );
+    rumoca_phase_parse::parse_to_ast(&expanded, "generated_vertical.mo").unwrap();
+}
+
+#[test]
+fn zero_power_generates_no_negative_exponent() {
+    let expanded = expand(
+        r#"
+function zero_power
+ input Real x;
+ output Real y;
+algorithm
+ y:=x^0;
+end zero_power;
+model Probe
+ Real x=time;
+ Real J[1,1]=jacobian(zero_power(x),x);
+end Probe;
+"#,
+    );
+    let assignment = expanded
+        .lines()
+        .find(|line| line.contains("y_ad :="))
+        .unwrap();
+    assert!(assignment.contains("0.0*"), "{assignment}");
+    assert!(
+        !assignment.contains("- 1") && !assignment.contains("-1"),
+        "{assignment}"
+    );
+    rumoca_phase_parse::parse_to_ast(&expanded, "generated_zero.mo").unwrap();
+}

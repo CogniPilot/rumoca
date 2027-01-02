@@ -378,6 +378,52 @@ pub(super) fn directional_owners_value(
     Ok(Value::from_iter(entries))
 }
 
+/// A straight-line scalar body needs neither aggregate storage nor a nested
+/// callee. Keep other owners absent: their ordinary inline projection may
+/// still be valid, but no typed call may dispatch to one of them here.
+pub(super) fn fixed_scalar_owner(
+    owner: &solve::SolvePureCallOwner,
+) -> Result<Option<Json>, CodegenError> {
+    use solve::SolveOperation as Op;
+    let body = owner.body();
+    if owner
+        .outputs()
+        .iter()
+        .any(|o| o.kind() != solve::SolvePureCallOutputKind::Result)
+        || body
+            .slots()
+            .iter()
+            .any(|s| !s.value_type().dimensions().is_empty())
+        || body
+            .register_types()
+            .iter()
+            .any(|ty| !ty.dimensions().is_empty())
+        || body.operations().iter().any(|entry| {
+            !matches!(
+                entry.operation(),
+                Op::Constant { .. }
+                    | Op::Load { .. }
+                    | Op::Store { .. }
+                    | Op::Unary { .. }
+                    | Op::Binary { .. }
+                    | Op::Compare { .. }
+                    | Op::Convert { .. }
+                    | Op::Select { .. }
+            )
+        })
+    {
+        return no_fixed_scalar_owner();
+    }
+    prepare_typed_body(body, 0)?;
+    owner_entry_json(owner, false, body).map(Some)
+}
+
+/// The owner has no fixed scalar view. The caller may still inline its
+/// checked program, but cannot issue a typed call to this owner.
+fn no_fixed_scalar_owner() -> Result<Option<Json>, CodegenError> {
+    Ok(Option::None)
+}
+
 fn owner_entry_json(
     owner: &solve::SolvePureCallOwner,
     directional: bool,

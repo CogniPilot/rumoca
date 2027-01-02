@@ -78,4 +78,9 @@ package AgibotDynamicsTests "AgiBot dynamics regressions"
     assert(abs(fallback[1]+2*(1+time)) < 1e-12,
       "The fallback uses the selected free solver");
   end DeferredFreeSolve;
+  annotation(Documentation(info="<html>
+<p>Use <code>P1Rig</code> to check the imported principal frames and coupled hands.
+<code>DeferredFreeSolve</code> checks that the separate free-motion solver runs only on the
+fallback path.</p>
+</html>"));
 end AgibotDynamicsTests;

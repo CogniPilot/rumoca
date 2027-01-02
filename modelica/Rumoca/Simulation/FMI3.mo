@@ -14,6 +14,11 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       input Real x[:];
       input Integer count(min=0);
       output Real z[count];
+      annotation(Documentation(info="<html>
+<p>Implement the callback at a trial time in seconds and a trial state vector. The output
+length must match the supplied count. Preserve the indicator order across calls so matching
+components can be compared.</p>
+</html>"));
     end GetEventIndicators;
 
     record DiscreteUpdate "Signals returned by one FMI event iteration"
@@ -23,6 +28,11 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       Boolean valuesOfContinuousStatesChanged;
       Boolean nextEventTimeDefined;
       Real nextEventTime(unit="s");
+      annotation(Documentation(info="<html>
+<p>Read <code>nextEventTime</code> in seconds only when its definition flag is true. The flag
+requesting another discrete update refers to the same physical time. Changes in state values
+and changes in their nominal scales are reported separately.</p>
+</html>"));
     end DiscreteUpdate;
 
     function iterationLimit "Bound repeated updates at one physical time"
@@ -194,6 +204,11 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
     algorithm
       possible := monitorsIndicators or switchesCharts;
     end stepEventPossible;
+    annotation(Documentation(info="<html>
+<p>Use the derivative and event indicator callbacks at trial states. Keep unresolved time
+events separate from the experiment stop. The DiscreteUpdate record reports which values
+changed during one event iteration.</p>
+</html>"));
   end ModelExchange;
 
   package CoSimulation "Compose Model Exchange with a numerical solver"
@@ -209,6 +224,11 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
     algorithm
       valid := T.finite(current) and T.finite(acceptedTime) and T.finite(step)
         and step > 0 and abs(current-acceptedTime) <= 1e-12*max(1.0,max(abs(current),abs(acceptedTime)));
+      annotation(Documentation(info="<html>
+<p>Supply accepted time, requested start and a positive step in seconds. All three must be
+finite. The permitted start discrepancy scales with the larger absolute time, with a minimum
+tolerance of 1e−12 s.</p>
+</html>"));
     end communicationPoint;
 
     function canRetry "Only a nonfinite trial without an assertion failure is recoverable"
@@ -217,6 +237,10 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       output Boolean recoverable;
     algorithm
       recoverable := nonfinite and not assertionFailed;
+      annotation(Documentation(info="<html>
+<p>The result is true only for a nonfinite trial with no assertion failure. If both flags are
+true the assertion takes precedence and the trial cannot be retried.</p>
+</html>"));
     end canRetry;
 
     function substep "Bound an internal trial and preserve the exact host endpoint"
@@ -326,6 +350,11 @@ package FMI3 "Numerical composition for FMI 3 Model Exchange and Co-Simulation"
       end if;
       annotation(Inline=true);
     end proposeStep;
+    annotation(Documentation(info="<html>
+<p>A host communication interval can contain several internal trials. These helpers check the
+communication point, bound each substep and decide whether a trial can be retried. A model
+assertion failure is not recoverable through a smaller trial step.</p>
+</html>"));
   end CoSimulation;
 
   annotation(Documentation(info="<html><p>The exporter binds the Model Exchange callbacks to the checked hybrid model. The Co-Simulation step receives the current accepted state and the host's next hard boundary. The FMI host checks roots over the dense interval and owns event iteration and state publication.</p>

@@ -1,7 +1,9 @@
-use super::*;
-
 #[cfg(test)]
 mod tests;
+
+use std::process::Command;
+
+use super::*;
 
 /// The parts of the full-MSL editor gate. They share no build, so CI runs
 /// them as parallel jobs.

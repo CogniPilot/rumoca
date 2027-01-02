@@ -2,7 +2,7 @@ within Rumoca.SLAM.Localization;
 // Source-owned transport from one accepted localization image to the catalog
 // measurement API. This is not another visual update or an independence claim.
 // Dependencies: RGBDKeyframes, RGBDRegistrationUncertainty, SLAMExactRealEqual.
-package RGBDLocalizationFrame
+package RGBDLocalizationFrame "Construct a calibrated color and depth keyframe"
   import RGBDKeyframes = Rumoca.SLAM.LoopClosure.RGBDKeyframes;
   import RGBDUncertaintyInverse6 = Rumoca.SLAM.Localization.RGBDUncertaintyInverse6;
   import RGBDUncertaintyProper = Rumoca.SLAM.Localization.RGBDUncertaintyProper;
@@ -169,4 +169,10 @@ package RGBDLocalizationFrame
       end if;
     end if;
   end Build;
+  annotation(Documentation(info="<html>
+<p><code>Build</code> extracts pose errors from coordinates 1 to 3 and 7 to 9 of the
+15-dimensional state. These represent world position and local rotation. Check
+<code>accepted</code> before passing the frame on, since an idle sample also returns a frame
+record.</p>
+</html>"));
 end RGBDLocalizationFrame;

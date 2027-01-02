@@ -264,9 +264,13 @@ fn model_with(explicit: bool, tangent: Tangent) -> solve::SolveModel {
     model.problem.continuous.algebraic_projection_plan.blocks = blocks;
     model.problem.continuous.refresh_owners =
         solve_eval::refresh_plan::build_continuous_refresh_owners(&mut model.problem).unwrap();
-    model.artifacts.continuous.implicit_jacobian_v = solve::ComputeBlock::from_scalar_program_block(
-        tangent_block(false, Tangent::Own, "run_direction_y.mo"),
-    );
+    model.artifacts.continuous.implicit_jacobian_v =
+        solve::ComputeBlock::from_scalar_program_block(tangent_block(
+            false,
+            Tangent::Own,
+            "run_direction_y.mo",
+        ))
+        .into();
     model.artifacts.continuous.implicit_jacobian_v_scalar = match tangent {
         Tangent::Derived => derived_tangent_block(
             &model.problem.continuous.implicit_rhs,

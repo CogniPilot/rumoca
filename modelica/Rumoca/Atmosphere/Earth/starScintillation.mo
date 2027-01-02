@@ -27,4 +27,10 @@ algorithm
   fastGain := sin((217+integer(97*seed))*phase+twoPi*mod(13*seed,1));
   amplitude := min(0.35,max(0,clearAirStrength)*(1+2.5*lowSky))*min(1,max(0,atmosphereFraction));
   intensityGain := 1+amplitude*((0.62+0.32*lowSky)*slowGain+(0.38-0.32*lowSky)*fastGain);
+  annotation(Documentation(info="<html>
+<p>Multiply the catalog flux by the returned gain. Keep the same star identifier across
+samples and pass time in seconds. The pattern repeats after 120 s by default. At zero
+atmospheric fraction the gain is exactly one, which gives a reference for comparing
+the clear and turbulent views.</p>
+</html>"));
 end starScintillation;

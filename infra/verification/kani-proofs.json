@@ -6,7 +6,9 @@
       "package": "rumoca-solver",
       "harness": "atomic_fixed_point_pre_advance_is_typed_and_transactional",
       "source": "crates/rumoca-solver/src/verification/event_iteration.rs",
-      "claims": ["SIM-010"],
+      "claims": [
+        "SIM-010"
+      ],
       "selection": {
         "production_kernel": "advance_event_iteration_ranges",
         "symbolic_inputs": "three one-cell typed event-history ranges with arbitrary value kinds, values, and fixed-point ownership",
@@ -20,8 +22,61 @@
         "advance_event_iteration_ranges is the production kernel; callers that bypass it or mutate EventIterationRange backing slices directly are outside the proof",
         "the claim relies on the pinned Kani and Rust lowering and its f64 model; the numeric generators do not cover every finite f64 encoding or negative zero"
       ],
-      "bound": { "kind": "unwind", "value": 10, "domain": "three one-cell production event-history ranges with arbitrary value kinds, typed values, fixed-point ownership, and invalid-input injection" },
+      "bound": {
+        "kind": "unwind",
+        "value": 10,
+        "domain": "three one-cell production event-history ranges with arbitrary value kinds, typed values, fixed-point ownership, and invalid-input injection"
+      },
       "covers": 3
+    },
+    {
+      "package": "rumoca-ir-solve",
+      "harness": "exact_cover_three_runs_admission_is_sound",
+      "source": "crates/rumoca-ir-solve/src/tensor/source_view.rs",
+      "claims": [
+        "SOLVE-C13: admitted exact-cover kernel soundness"
+      ],
+      "selection": {
+        "production_kernel": "exact_cover_from_sorted_iter",
+        "symbolic_inputs": "arbitrary usize expected extent, arbitrary ordinal, and three original arbitrary usize half-open run endpoints (including malformed, overlapping, duplicate or unsorted ranges)",
+        "exhaustive_test_infeasible_because": "the usize endpoint/extent/ordinal Cartesian domain is too large to enumerate",
+        "counterexample_means": "the production admission kernel accepts a run list that does not cover exactly one owner for each in-range ordinal, or covers an out-of-range ordinal"
+      },
+      "assumptions": [
+        "the harness covers exactly three original half-open runs; different list lengths are outside the symbolic proof",
+        "the implication checks accepted lists only, and does not prove completeness or placement extraction, local coalescence, k-way merge, source ownership, generated code, or scalar arithmetic other than the admission kernel",
+        "the pinned Kani/Rust usize representation, iteration semantics and unwind model are trusted"
+      ],
+      "bound": {
+        "kind": "unwind",
+        "value": 6,
+        "domain": "three arbitrary usize half-open runs, arbitrary expected extent and ordinal; exact multiplicity conditional on acceptance"
+      },
+      "covers": 2
+    },
+    {
+      "package": "rumoca-ir-solve",
+      "harness": "exact_cover_cursor_step_extends_prefix_without_overlap",
+      "source": "crates/rumoca-ir-solve/src/tensor/source_view.rs",
+      "claims": [
+        "SOLVE-C13: admitted cover cursor step preserves exact ownership"
+      ],
+      "selection": {
+        "production_kernel": "advance_exact_cover_cursor",
+        "symbolic_inputs": "arbitrary usize extent, cursor, original half-open run endpoints and ordinal",
+        "exhaustive_test_infeasible_because": "Cartesian product of full-width usize values is not enumerable in release testing",
+        "counterexample_means": "an admitted adjacent run introduces a gap, overlap, or outside-domain ownership relative to the prior exactly-covered prefix"
+      },
+      "assumptions": [
+        "the prior prefix has exact ownership and ends at cursor; the implication proves the next accepted step only",
+        "the harness is loop-free, symbolic over machine-width usize, and does not prove the placement extraction, coalescence or merge",
+        "pinned Kani/Rust lowering and machine arithmetic are trusted"
+      ],
+      "bound": {
+        "kind": "finite_domain",
+        "domain": "arbitrary host-width usize extent, cursor, ordinal and run endpoints; loop-free one-step implication"
+      },
+      "covers": 2
     }
   ]
 }

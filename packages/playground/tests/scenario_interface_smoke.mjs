@@ -705,7 +705,7 @@ function browserSurfacesRejectLegacyScenarioStateSideChannels() {
   );
 }
 
-function languageWorkspaceSyncStaysOnDiagnostics() {
+function languageWorkspaceSyncCarriesScopeIdentity() {
   const mainSource = readFileSync(
     path.join(repoRoot, "packages", "playground", "src", "main.js"),
     "utf8",
@@ -713,22 +713,15 @@ function languageWorkspaceSyncStaysOnDiagnostics() {
   const match = mainSource.match(/function languageCommandNeedsWorkspaceSources\(command\) \{\n([\s\S]*?)\n\}/);
   assert(match, "expected languageCommandNeedsWorkspaceSources helper in main.js");
   const body = match[1];
-  assert(
-    body.includes("return command === 'rumoca.language.diagnostics';"),
-    "expected only diagnostics to sync workspace sources",
-  );
   for (const command of [
+    "rumoca.language.diagnostics",
     "rumoca.language.documentSymbols",
     "rumoca.language.hover",
     "rumoca.language.completion",
     "rumoca.language.completionWithTiming",
     "rumoca.language.definition",
-  ]) {
-    assert(
-      !body.includes(command),
-      `expected ${command} not to force full workspace source sync`,
-    );
-  }
+  ]) assert(body.includes(command), `expected ${command} to carry exact source scope`);
+  assert(mainSource.includes("workspaceSourcesForPlan"), "workspace sets assembled using compiler-owned plan");
 }
 
 function compileFailuresPreferRefreshedModelicaDiagnostics() {
@@ -756,7 +749,7 @@ function simulationFallbackUsesEffectiveWorkspaceRoots() {
     "utf8",
   );
   assert(
-    mainSource.includes("rumoca.workspace.effectiveSourceRoots"),
+    mainSource.includes("rumoca.workspace.sourcePlan"),
     "expected playground to request effective workspace source roots from the worker",
   );
   assert(
@@ -787,6 +780,6 @@ await simulationCommandsUseRuntimeBridgeAndKeepSelectedModelInSession();
 await parameterMetadataUsesWorkspaceSourcesWithEffectiveSourceRoots();
 unifiedSettingsSurfaceUsesScenarioConfigEditor();
 browserSurfacesRejectLegacyScenarioStateSideChannels();
-languageWorkspaceSyncStaysOnDiagnostics();
+languageWorkspaceSyncCarriesScopeIdentity();
 compileFailuresPreferRefreshedModelicaDiagnostics();
 simulationFallbackUsesEffectiveWorkspaceRoots();

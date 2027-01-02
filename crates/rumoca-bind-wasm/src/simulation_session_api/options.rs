@@ -84,8 +84,11 @@ impl InteractiveOptions {
         if !json.trim_start().starts_with('{') {
             return Err(WasmError::new("Interactive options must be a JSON object"));
         }
-        let options: Self = serde_json::from_str(json)
+        let mut options: Self = serde_json::from_str(json)
             .map_err(|error| WasmError::new(format!("Invalid interactive options: {error}")))?;
+        if !options.solver.is_empty() {
+            options.solver = crate::simulation_api::canonical_simulation_solver(&options.solver)?;
+        }
         for (name, value) in [
             ("dt", options.dt),
             ("atol", options.atol),

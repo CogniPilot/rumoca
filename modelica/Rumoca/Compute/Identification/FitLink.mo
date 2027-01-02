@@ -7,4 +7,9 @@ model FitLink "Fit one direction using medians at two training sizes"
   output Real setupNs, bytesPerNs;
 equation
   (setupNs,bytesPerNs) = fitTransferLink(smallBytes,largeBytes,smallNs,largeNs);
+  annotation(Documentation(info="<html>
+<p>Measure small and large transfers in one direction with the same synchronization policy.
+Replace the default times with medians in ns before using the fitted setup cost and transfer
+rate in <a href=\"modelica://Rumoca.Compute.Hardware.HostLink\">HostLink</a>.</p>
+</html>"));
 end FitLink;

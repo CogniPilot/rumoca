@@ -1,8 +1,6 @@
 //! Workspace symbols handler for Modelica files.
 
-use std::path::Path;
-
-use lsp_types::{Location, Range, SymbolInformation, SymbolKind, Url};
+use lsp_types::{Location, Range, SymbolInformation, SymbolKind};
 use rumoca_compile::{
     compile::WorkspaceSymbol,
     compile::WorkspaceSymbolKind,
@@ -27,7 +25,7 @@ where
     let mut symbols = Vec::with_capacity(entries.len());
 
     for symbol in entries {
-        let Some(uri) = workspace_symbol_uri(&symbol.uri) else {
+        let Some(uri) = crate::helpers::session_document_url(&symbol.uri) else {
             continue;
         };
         let kind = match_symbol_kind(&symbol.kind);
@@ -42,31 +40,6 @@ where
     }
 
     symbols
-}
-
-fn workspace_symbol_uri(uri: &str) -> Option<Url> {
-    if uri.contains("://") {
-        return Url::parse(uri).ok();
-    }
-    url_from_file_path(uri)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
-    Url::from_file_path(path).ok()
-}
-
-#[cfg(target_arch = "wasm32")]
-fn url_from_file_path(path: impl AsRef<Path>) -> Option<Url> {
-    let raw = path.as_ref().to_string_lossy();
-    if raw.is_empty() {
-        return None;
-    }
-    let mut normalized = raw.replace('\\', "/");
-    if !normalized.starts_with('/') {
-        normalized.insert(0, '/');
-    }
-    Url::parse(&format!("file://{}", normalized)).ok()
 }
 
 fn match_symbol_kind(kind: &WorkspaceSymbolKind) -> SymbolKind {

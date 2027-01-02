@@ -11,4 +11,13 @@ function solveSPD
 algorithm
   (X, ok) := SymmetricMatrix.solveMatrix(
     SymmetricMatrix.packSymmetrized(A), B, relativeTolerance);
+  annotation(Documentation(info="<html>
+<p>Supply a symmetric positive-definite matrix and one column of <code>B</code> per
+right-hand side. The implementation symmetrizes the input before factoring it. The
+returned <code>ok</code> therefore cannot serve as a symmetry test. A zero relative
+tolerance still includes the working-precision threshold.</p>
+<p>For <code>A = [2,0;0,4]</code> and <code>B = [2;8]</code>, expect <code>ok =
+true</code> and <code>X = [1;2]</code>. Check the flag before evaluating the residual
+<code>A*X - B</code>.</p>
+</html>"));
 end solveSPD;

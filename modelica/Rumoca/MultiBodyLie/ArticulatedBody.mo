@@ -142,6 +142,13 @@ package ArticulatedBody "Free acceleration of a floating articulated tree"
       velocityDerivative[i+5] := (jointEffortResidual[i]-motionInertia[i,:]*parentAcceleration)*inversePivot[i];
       bodyAcceleration[i,:] := parentAcceleration+subspace[i,:]*velocityDerivative[i+5];
     end for;
+    annotation(Documentation(info="<html>
+<p>Express the child offset in its parent frame, in metres. The mount rotation maps the
+joint frame into the parent frame. Give the nonzero axis in the mount frame and the
+spatial inertia about the corresponding body origin.</p>
+<p>With a single free body there are six speeds and no joint rates. For a larger tree
+append the rates in child order, starting with the joint of body 2.</p>
+</html>"));
   end acceleration;
 
   function blockAcceleration "Free acceleration of a floating tree with prepared multi-axis joints"
@@ -288,4 +295,14 @@ protected
     transformed := cat(1,transpose(parentToBody)*wrench[1:3]+cross(offset,force),force);
   end transformWrench;
 
+  annotation(Documentation(info="<html>
+<p>Use
+<a href=\"modelica://Rumoca.MultiBodyLie.ArticulatedBody.acceleration\">acceleration</a>
+for forward dynamics of an unconstrained tree. Number the free root 1 and place each
+parent before its children. Each joint contributes one position, in radians for a
+revolute joint or metres for a prismatic joint.</p>
+<p>The first six speeds are angular then linear, both resolved in the root frame.
+<a href=\"modelica://Rumoca.MultiBodyLie.CenterOfMassFrame\">CenterOfMassFrame</a> uses
+a different order and frame for translation.</p>
+</html>"));
 end ArticulatedBody;

@@ -8,6 +8,7 @@ use rumoca_ir_dae as dae;
 use rumoca_ir_flat as flat;
 use rumoca_ir_solve as solve;
 use serde::Serialize;
+use std::sync::LazyLock;
 
 mod algorithm_code_renderer;
 #[cfg(test)]
@@ -182,10 +183,6 @@ pub enum CodegenInput<'a> {
     Ast(&'a ast::ClassTree),
 }
 
-fn dae_template_json_for_solve_context(dae: &dae::Dae) -> Result<serde_json::Value, CodegenError> {
-    dae_template_json(dae)
-}
-
 pub fn dae_template_json(dae: &dae::Dae) -> Result<serde_json::Value, CodegenError> {
     dae_backend::project(dae).map_err(|error| {
         CodegenError::dae_preparation_failed(error.to_string(), Some(error.span()))
@@ -288,6 +285,15 @@ fn render_solve_context(
     )?)?)
 }
 
+/// Versioned symbolic calling convention issued from a checked source plan.
+/// A status-free value ABI must not hide a retained linear-solve failure.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum SymbolicRhsAbi {
+    ArrayV1,
+    CheckedStatusV1,
+}
+
 struct PreparedSolveBlocks {
     value: Value,
     /// The derivative program that has no scalar expansion, when one has none.
@@ -304,8 +310,18 @@ fn solve_template_blocks_value(
     let derivative_scalar =
         solve_lazy::scalar_lowered_block(&solve_problem.continuous.derivative_rhs, pure_calls)?;
     let unlowered_derivative = derivative_scalar.as_ref().err().copied();
+    let rhs_abi = if solve_problem.uses_linear_solve_component()
+        || derivative_scalar
+            .as_ref()
+            .is_ok_and(|block| block.uses_linear_solve_component())
+    {
+        SymbolicRhsAbi::CheckedStatusV1
+    } else {
+        SymbolicRhsAbi::ArrayV1
+    };
     let initialization = solve_lazy::initialization_blocks(solve_problem, pure_calls)?;
     let value = minijinja::context! {
+        jax_rhs_abi => Value::from_serialize(&rhs_abi),
         continuous => solve_lazy::continuous_blocks(minijinja::context! {
             implicit_rhs => solve_template_compute_block_json(&solve_problem.continuous.implicit_rhs, Some(handle.clone()))?,
             residual => solve_template_compute_block_json(&solve_problem.continuous.residual, Some(handle.clone()))?,
@@ -360,10 +376,13 @@ pub(in crate::codegen) struct LazyScalarRowsValue {
 }
 
 impl LazyScalarRowsValue {
-    pub(in crate::codegen) fn new(block: solve::ComputeBlock) -> Result<Self, CodegenError> {
+    pub(in crate::codegen) fn new(
+        block: impl Into<std::sync::Arc<solve::ComputeBlock>>,
+    ) -> Result<Self, CodegenError> {
+        let block = block.into();
         let row_count = block.len()?;
         Ok(Self {
-            block: std::sync::Arc::new(block),
+            block,
             row_count,
             scalar: std::sync::OnceLock::new(),
         })
@@ -634,10 +653,9 @@ pub fn render_template_for_input(
     input: CodegenInput<'_>,
     template: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    render_with_input_context(&tmpl, input, None)
+    render_inline(template, |tmpl| {
+        render_with_input_context(tmpl, input, None)
+    })
 }
 
 /// Render any supported IR using a template string, with model name.
@@ -646,10 +664,9 @@ pub fn render_template_with_name_for_input(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    render_with_input_context(&tmpl, input, Some(model_name))
+    render_inline(template, |tmpl| {
+        render_with_input_context(tmpl, input, Some(model_name))
+    })
 }
 
 /// Render a checked Algorithm Code package with immutable, caller-owned
@@ -708,17 +725,16 @@ pub fn render_checked_algorithm_block_template_with_sources<T: Serialize>(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
-        .map_err(CodegenError::template)?;
-    Ok(tmpl.render(minijinja::context! {
-        algorithm_code => Value::from_serialize(view),
-        artifact => Value::from_serialize(artifact),
-        ir_kind => "algorithm_code",
-        model_name,
-    })?)
+    render_inline(template, |tmpl| {
+        let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
+            .map_err(CodegenError::template)?;
+        Ok(tmpl.render(minijinja::context! {
+            algorithm_code => Value::from_serialize(view),
+            artifact => Value::from_serialize(artifact),
+            ir_kind => "algorithm_code",
+            model_name,
+        })?)
+    })
 }
 
 /// As [`render_checked_algorithm_block_template_with_sources`] for a C target:
@@ -732,20 +748,58 @@ pub fn render_checked_algorithm_block_template_with_solve<T: Serialize>(
     template: &str,
     model_name: &str,
 ) -> Result<String, CodegenError> {
-    let mut env = create_environment();
-    env.add_template("inline", template)?;
-    let tmpl = env.get_template("inline")?;
-    let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
-        .map_err(CodegenError::template)?;
-    Ok(solve_block_renderer::drop_needless_void_uses(
-        &tmpl.render(minijinja::context! {
-            algorithm_code => Value::from_serialize(view),
-            solve_block => solve_block_renderer::solve_block_value(refined, sources)?,
-            artifact => Value::from_serialize(artifact),
-            ir_kind => "algorithm_code",
-            model_name,
-        })?,
-    ))
+    let verified = verify_refinement(block, refined)?;
+    render_bound_block(block, &verified, sources, artifact, template, model_name)
+}
+
+fn verify_refinement(
+    source: &rumoca_ir_galec::package::CheckedAlgorithmBlock,
+    claimed: &solve::SolveAlgorithmBlock,
+) -> Result<solve::SolveAlgorithmBlock, CodegenError> {
+    rumoca_phase_solve::AlgorithmBlockRefinement::verify_detached(source, claimed)
+        .map_err(|error| CodegenError::template(error.to_string()))
+}
+
+/// Print an edited block directly from the compiler-issued source and Solve
+/// product. Multiple templates can borrow it without lowering it again.
+pub fn render_refined_algorithm_block_template<T: Serialize>(
+    refinement: &rumoca_phase_solve::AlgorithmBlockRefinement<'_>,
+    sources: &rumoca_core::SourceMap,
+    artifact: &T,
+    template: &str,
+    model_name: &str,
+) -> Result<String, CodegenError> {
+    render_bound_block(
+        refinement.package().checked_block(),
+        refinement.root(),
+        sources,
+        artifact,
+        template,
+        model_name,
+    )
+}
+
+fn render_bound_block<T: Serialize>(
+    block: &rumoca_ir_galec::package::CheckedAlgorithmBlock,
+    refined: &solve::SolveAlgorithmBlock,
+    sources: &rumoca_core::SourceMap,
+    artifact: &T,
+    template: &str,
+    model_name: &str,
+) -> Result<String, CodegenError> {
+    render_inline(template, |tmpl| {
+        let view = crate::views::algorithm_code::CheckedAlgorithmBlockView::new(block, sources)
+            .map_err(CodegenError::template)?;
+        Ok(solve_block_renderer::drop_needless_void_uses(
+            &tmpl.render(minijinja::context! {
+                algorithm_code => Value::from_serialize(view),
+                solve_block => solve_block_renderer::solve_block_value(refined, sources)?,
+                artifact => Value::from_serialize(artifact),
+                ir_kind => "algorithm_code",
+                model_name,
+            })?,
+        ))
+    })
 }
 
 /// Render a DAE using a template string.
@@ -851,6 +905,11 @@ fn register_template_filters(env: &mut Environment<'static>) {
     // valid xs:double lexical.
     env.add_filter("modelica_string", modelica_string_filter);
     env.add_filter("xml_escape", xml_escape_filter);
+    env.add_filter("utf8_bytes", |text: &str| {
+        Value::from_serialize(text.as_bytes())
+    });
+    env.add_filter("modelica_flat_name", modelica_flat_name);
+    env.add_test("modelica_top_level", modelica_top_level);
     env.add_filter("xs_double", xs_double_filter);
     env.add_filter("c_hex_real", c_hex_real);
     env.add_filter("binary32_nibbles", binary32_nibbles);
@@ -884,14 +943,30 @@ fn c_hex_real(bits: u64, binary32: bool) -> String {
     format!("{sign}0x{leading}.{fraction:0precision$x}p{exponent}{suffix}")
 }
 
-/// Create a minijinja environment with all custom filters and functions.
-pub(super) fn create_environment() -> Environment<'static> {
+// Only manifest-declared templates and compiler-wide functions live here.
+// Models, artifact facts and user template text belong to one invocation.
+pub(super) static TEMPLATE_ENVIRONMENT: LazyLock<Environment<'static>> = LazyLock::new(|| {
     let mut env = Environment::new();
     configure_environment(&mut env);
     register_filters_and_symbols(&mut env);
     register_render_functions(&mut env);
     dae_diagnostics::register(&mut env);
     env
+});
+
+fn create_environment() -> Environment<'static> {
+    TEMPLATE_ENVIRONMENT.clone()
+}
+
+// Register the root locally so even an include of "inline" resolves to this
+// invocation. Cloning shares compiled partials without sharing the new root.
+fn render_inline(
+    source: &str,
+    render: impl FnOnce(&minijinja::Template<'_, '_>) -> Result<String, CodegenError>,
+) -> Result<String, CodegenError> {
+    let mut env = create_environment();
+    env.add_template("inline", source)?;
+    render(&env.get_template("inline")?)
 }
 
 /// The environment's settings, its build-wide globals, and the shared
@@ -975,6 +1050,7 @@ fn register_filters_and_symbols(env: &mut Environment<'static>) {
     );
     env.add_function("primal_closure", pure_call_families::primal_closure);
     env.add_function("symbol", symbol_function);
+    env.add_function("symbol_index", symbol_alloc::symbol_index);
     env.add_function("source_ref", source_ref_function);
 
     env.add_function("wgsl_real_power_prelude", || {
@@ -1111,29 +1187,73 @@ fn last_segment_filter(value: Value) -> String {
     rumoca_core::top_level_last_segment(&s).to_string()
 }
 
-/// XML-escape a text value: the five predefined entities `& < > " '`.
-///
-/// The eFMI manifest templates render under an autoescape-OFF, strict
-/// environment (contract §3b), so every interpolated text value is piped
-/// through this filter: `{{ name | xml_escape }}`. Control-char rejection is
-/// NOT this filter's job — that stays a validator on the context.
-pub(crate) fn xml_escape_str(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
+/// XML 1.0 §2.2. Rust strings already exclude surrogates. Check the
+/// source value before splitting it into C bytes and XML text. Character
+/// references cannot represent characters outside the XML repertoire.
+struct XmlText<'a>(&'a str);
+
+impl<'a> XmlText<'a> {
+    fn checked(text: &'a str) -> Result<Self, minijinja::Error> {
+        if let Some(ch) = text.chars().find(|&ch| {
+            !matches!(ch, '\t' | '\n' | '\r' | ' '..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+        }) {
+            return Err(render_err(format!("XML 1.0 cannot represent U+{:04X}", ch as u32)));
         }
+        Ok(Self(text))
     }
-    out
+
+    /// XML 1.0 §3.3.3 maps literal attribute whitespace to spaces.
+    /// Character references survive that normalization unchanged.
+    fn escaped(&self) -> String {
+        let mut out = String::with_capacity(self.0.len());
+        for ch in self.0.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '"' => out.push_str("&quot;"),
+                '\'' => out.push_str("&apos;"),
+                '\t' => out.push_str("&#x9;"),
+                '\n' => out.push_str("&#xA;"),
+                '\r' => out.push_str("&#xD;"),
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
+
+    fn bytes(&self) -> &'a [u8] {
+        self.0.as_bytes()
+    }
 }
 
-fn xml_escape_filter(value: String) -> String {
-    xml_escape_str(&value)
+fn xml_escape_filter(value: String) -> RenderResult {
+    Ok(XmlText::checked(&value)?.escaped())
+}
+
+/// A dot inside a quoted identifier or subscript is not a scope boundary.
+/// Use the same component path parser as the source owner.
+fn modelica_top_level(name: &str) -> bool {
+    !name.contains('.') || !rumoca_core::VarName::intern(name).is_nested()
+}
+
+/// One flattened Modelica identifier for both a declaration and its uses.
+/// Preserve a standalone quoted identifier verbatim. When flattening a
+/// hierarchy, internal quotes belong to the spelling of that path.
+fn modelica_flat_name(name: String) -> String {
+    if !name.contains(['.', '$']) || (name.starts_with('\'') && modelica_top_level(&name)) {
+        return name;
+    }
+    let mut flat = String::with_capacity(name.len() + 2);
+    flat.push('\'');
+    for ch in name.chars() {
+        if matches!(ch, '\'' | '\\' | '"') {
+            flat.push('\\');
+        }
+        flat.push(ch);
+    }
+    flat.push('\'');
+    flat
 }
 
 /// Quote and escape a string as a Modelica string literal.

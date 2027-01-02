@@ -3,7 +3,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyList;
 use rumoca_compile::codegen::targets::RenderedTargetFile;
-use std::fs;
+use rumoca_compile::compile_products::{OutputRecord, publish_rendered_files};
 use std::path::{Path, PathBuf};
 
 use crate::PyRuntimeStringError;
@@ -38,12 +38,23 @@ pub struct CodegenResult {
     #[pyo3(get)]
     pub target: String,
     files: Vec<GeneratedFile>,
+    origin: String,
+    model: String,
+    file_origin: Option<PathBuf>,
 }
 
 impl CodegenResult {
-    pub(crate) fn new(target: String, files: Vec<RenderedTargetFile>) -> Self {
+    pub(crate) fn new(
+        target: String,
+        files: Vec<RenderedTargetFile>,
+        origin: &str,
+        model: &str,
+    ) -> Self {
         Self {
             target,
+            origin: origin.to_string(),
+            model: model.to_string(),
+            file_origin: None,
             files: files
                 .into_iter()
                 .map(|f| GeneratedFile {
@@ -52,6 +63,17 @@ impl CodegenResult {
                 })
                 .collect(),
         }
+    }
+
+    pub(crate) fn new_file(
+        target: String,
+        files: Vec<RenderedTargetFile>,
+        origin: &Path,
+        model: &str,
+    ) -> Self {
+        let mut result = Self::new(target, files, &origin.to_string_lossy(), model);
+        result.file_origin = Some(origin.to_path_buf());
+        result
     }
 
     /// Concatenated content (used by `Model.render` for the single-string view).
@@ -68,10 +90,32 @@ impl CodegenResult {
         out: &str,
     ) -> std::result::Result<Vec<String>, PyRuntimeStringError> {
         let root = Path::new(out);
-        self.files
-            .iter()
-            .map(|file| write_one(root, file))
-            .collect()
+        let record = match &self.file_origin {
+            Some(origin) => {
+                OutputRecord::target(origin, &self.target, Some(&self.model), Some(root))
+            }
+            None => OutputRecord::rendered(root, &self.origin, &self.target, &self.model),
+        }
+        .map_err(|error| PyRuntimeStringError(error.to_string()))?;
+        record
+            .invalidate()
+            .map_err(|error| PyRuntimeStringError(error.to_string()))?;
+        self.publish_with_record(root, &record)
+    }
+
+    pub(crate) fn publish_with_record(
+        &self,
+        root: &Path,
+        record: &OutputRecord,
+    ) -> std::result::Result<Vec<String>, PyRuntimeStringError> {
+        publish_rendered_files(
+            record,
+            root,
+            self.files
+                .iter()
+                .map(|file| (file.path.clone(), file.content.clone())),
+        )
+        .map_err(|error| PyRuntimeStringError(error.to_string()))
     }
 }
 
@@ -115,21 +159,4 @@ impl CodegenResult {
             self.files.len()
         )
     }
-}
-
-/// Write one generated file under `root`, creating parent directories. Returns
-/// the written path.
-fn write_one(
-    root: &Path,
-    file: &GeneratedFile,
-) -> std::result::Result<String, PyRuntimeStringError> {
-    let path: PathBuf = root.join(&file.path);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
-            PyRuntimeStringError(format!("Failed to create {}: {e}", parent.display()))
-        })?;
-    }
-    fs::write(&path, &file.content)
-        .map_err(|e| PyRuntimeStringError(format!("Failed to write {}: {e}", path.display())))?;
-    Ok(path.to_string_lossy().to_string())
 }

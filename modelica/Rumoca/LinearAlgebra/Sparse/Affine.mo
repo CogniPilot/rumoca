@@ -190,4 +190,11 @@ package Affine "Substitution through an ordered affine elimination"
       accepted := accepted and T.finite(solution[i]);
     end for;
   end recover;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://Rumoca.LinearAlgebra.Sparse.Affine.reduce\">reduce</a> to
+eliminate the ordered dependent equations from the right-hand side. Solve the smaller
+system for the independent coordinates before calling
+<a href=\"modelica://Rumoca.LinearAlgebra.Sparse.Affine.recover\">recover</a> to
+reconstruct the dependent ones. Keep the same coordinate partition throughout.</p>
+</html>"));
 end Affine;

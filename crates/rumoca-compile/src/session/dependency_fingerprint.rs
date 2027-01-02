@@ -237,18 +237,59 @@ fn direct_class_dependencies(
     dependencies
 }
 
+/// MLS §§5.3 and 7.1. A dependency edge records the base declaration,
+/// not how its members are modified or imported in an enclosing scope.
+/// Fingerprint those clauses once per owner, without including sibling bodies.
+fn enclosing_clauses(index: &ast::ClassDefIndex<'_>) -> HashMap<DefId, Fingerprint> {
+    let mut clauses = HashMap::new();
+    for id in index.def_ids() {
+        let Some(class) = index.get(id) else {
+            continue;
+        };
+        if class.classes.is_empty()
+            || (class.imports.is_empty()
+                && class.extends.is_empty()
+                && class.constraining_modifications.is_empty())
+        {
+            continue;
+        }
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"rumoca-enclosing-clauses-v1");
+        let inputs = (
+            &class.imports,
+            &class.extends,
+            &class.constraining_modifications,
+        );
+        bincode::serialize_into(&mut hasher, &inputs).expect("serializable class clauses");
+        clauses.insert(id, *hasher.finalize().as_bytes());
+    }
+    clauses
+}
+
+fn scoped_artifact_fingerprint(
+    index: &ast::ClassDefIndex<'_>,
+    clauses: &HashMap<DefId, Fingerprint>,
+    class: DefId,
+    artifact: Fingerprint,
+) -> Fingerprint {
+    std::iter::successors(index.parent_def_id(class), |id| index.parent_def_id(*id))
+        .filter_map(|id| clauses.get(&id).copied())
+        .fold(artifact, super::hash_query_fingerprint_pair)
+}
+
 impl DependencyFingerprintCache {
     pub(crate) fn from_tree(tree: &ast::ClassTree) -> Self {
         let mut cache = Self::default();
         let mut file_bytes_cache: HashMap<String, Option<Vec<u8>>> = HashMap::new();
         let mut edges = ClassDependencyEdges::new(tree);
+        let clauses = enclosing_clauses(&edges.index);
 
         for (qualified_name, &def_id) in &tree.name_map {
             if let Some(class) = tree.get_class_by_def_id(def_id) {
-                cache.class_hashes.insert(
-                    qualified_name.clone(),
-                    class_source_fingerprint(tree, class, qualified_name, &mut file_bytes_cache),
-                );
+                let artifact =
+                    class_artifact_fingerprint(tree, class, qualified_name, &mut file_bytes_cache);
+                let hash = scoped_artifact_fingerprint(&edges.index, &clauses, def_id, artifact);
+                cache.class_hashes.insert(qualified_name.clone(), hash);
             }
             cache.class_deps.insert(
                 qualified_name.clone(),
@@ -472,6 +513,24 @@ fn uncached_dependencies<'a>(
         edges.push(next);
     }
     (names, edges)
+}
+
+/// Source content survives a move, but cached artifacts carry absolute byte
+/// spans (SPEC_0008). A change of source or start moves those spans even if
+/// the class text and every resolved edge are identical.
+fn class_artifact_fingerprint(
+    tree: &ast::ClassTree,
+    class: &ast::ClassDef,
+    class_name: &str,
+    file_bytes_cache: &mut HashMap<String, Option<Vec<u8>>>,
+) -> Fingerprint {
+    let content = class_source_fingerprint(tree, class, class_name, file_bytes_cache);
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"rumoca-located-class-v1");
+    hasher.update(&content);
+    hasher.update(&class.location.source.0.to_le_bytes());
+    hasher.update(&class.location.start.to_le_bytes());
+    *hasher.finalize().as_bytes()
 }
 
 fn class_source_fingerprint(
@@ -1113,8 +1172,8 @@ mod tests {
 
     #[test]
     fn class_source_fingerprint_survives_a_file_rename() {
-        // The class text is what identifies the class; moving the same text to
-        // another file must not invalidate the cached compile result.
+        // The content key is portable. An artifact containing source spans
+        // belongs to one placement of that content (SPEC_0008).
         let first = resolved_tree_for("before_rename.mo", FINGERPRINT_MODEL);
         let second = resolved_tree_for("after/rename.mo", FINGERPRINT_MODEL);
         let first_class = first.definitions.classes.get("M").expect("class M");
@@ -1128,6 +1187,10 @@ mod tests {
         assert_eq!(
             class_source_fingerprint(&first, first_class, "M", &mut cache),
             class_source_fingerprint(&second, second_class, "M", &mut cache)
+        );
+        assert_ne!(
+            class_artifact_fingerprint(&first, first_class, "M", &mut cache),
+            class_artifact_fingerprint(&second, second_class, "M", &mut cache)
         );
     }
 

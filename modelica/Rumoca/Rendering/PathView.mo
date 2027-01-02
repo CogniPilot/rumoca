@@ -65,4 +65,8 @@ package PathView "Present body-local knot samples and fittings from a committed 
     visible=noEvent(if command>0 then 1 else 0);
     orient=noEvent(if normSquared>tolerance^2 then 1 else 0);
   end Pin;
+  annotation(Documentation(info="<html>
+<p>Use the knot positions from one committed frame. At a given radius, <code>Section</code>
+keeps the half width fixed and reduces the half depth to 18 percent for a flat ribbon.</p>
+</html>"));
 end PathView;

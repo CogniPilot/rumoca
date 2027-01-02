@@ -463,3 +463,123 @@ fn strict_flat_targets_keep_separate_library_dependencies() {
         }
     }
 }
+
+#[test]
+fn qualified_dependencies_keep_sibling_edits_warm_and_rebuild_relocated_sources() {
+    let sources = [
+        (
+            "P.Root",
+            r#"package P
+              model S Real y=SIBLING; end S;
+              package Constants constant Integer n=COUNT; end Constants;
+              model Root import P.Constants.n; Real x[n](each unit="bad volts")=fill(0.0,n); end Root;
+            end P;"#,
+        ),
+        (
+            "P.Sub.M",
+            r#"package Icons
+              model S Real y=SIBLING; end S;
+              partial package ExamplesPackage constant Integer n=COUNT; end ExamplesPackage;
+            end Icons;
+            package P
+              extends Icons.ExamplesPackage;
+              package Sub model M Real x[n](each unit="bad volts")=fill(0.0,n); end M; end Sub;
+            end P;"#,
+        ),
+        (
+            "P.M",
+            r#"package A constant Integer n=2; end A;
+            package P
+              extends A(n=COUNT);
+              model S Real y=SIBLING; end S;
+              model M Real x[n](each unit="bad volts")=fill(0.0,n); end M;
+            end P;"#,
+        ),
+    ];
+    for (model, source) in sources {
+        let mut session = Session::new(SessionConfig {
+            unit_metadata_policy: UnitMetadataPolicy::Warn,
+            ..SessionConfig::default()
+        });
+        for (sibling, count, rebuild) in [
+            ("3", 2, true),
+            ("4", 2, false),
+            ("4", 5, true),
+            ("4321", 5, true),
+        ] {
+            let text = source
+                .replace("SIBLING", sibling)
+                .replace("COUNT", &count.to_string());
+            assert!(session.update_document("p.mo", &text).is_none());
+            let (compiled, events) =
+                recompute_log::capture_recomputes(|| session.compile_model(model).unwrap());
+            assert_eq!(
+                compiled.flat.variables[&rumoca_core::VarName::new("x")].dims,
+                vec![count]
+            );
+            assert_eq!(
+                events
+                    .iter()
+                    .any(|event| matches!(event.phase, RecomputePhase::Model(_))),
+                rebuild,
+                "{model} {sibling}: {events:?}"
+            );
+            let warnings = session.unit_metadata_warnings(model);
+            assert_eq!(warnings.len(), 1);
+            let span = warnings[0].labels[0].span;
+            assert_eq!(&text[span.start.0..span.end.0], "\"bad volts\"");
+        }
+    }
+}
+
+#[test]
+fn moving_a_dependency_keeps_the_warning_on_its_current_source() {
+    let mut session = Session::new(SessionConfig {
+        unit_metadata_policy: UnitMetadataPolicy::Warn,
+        ..SessionConfig::default()
+    });
+    session.add_document("M.mo", "model M C c; end M;").unwrap();
+    let source = r#"model C Real x(unit="bad volts")=1; end C;"#;
+    for uri in ["C.mo", "lib/C.mo"] {
+        session.add_document(uri, source).unwrap();
+        session.compile_model("M").unwrap();
+        let warnings = session.unit_metadata_warnings("M");
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].labels[0].span.source,
+            rumoca_core::SourceId::from_source_name(uri)
+        );
+        session.remove_document(uri);
+    }
+}
+
+#[test]
+fn strict_import_closure_keeps_the_exposing_alias_and_the_constant_owner() {
+    let mut session = Session::default();
+    session
+        .add_document(
+            "alias.mo",
+            r#"
+        package P
+          package C constant Real k=2; end C;
+          package Alias=C;
+        end P;
+        model Root import P.Alias.k; Real x=k; end Root;
+        model Broken MissingType x; end Broken;
+    "#,
+        )
+        .unwrap();
+    assert!(session.build_resolved().is_err());
+    let closure = strict_model_closure(&mut session, "Root");
+    for class in ["P.Alias", "P.C"] {
+        assert!(
+            closure.reachable_classes.iter().any(|name| name == class),
+            "{closure:?}"
+        );
+    }
+    assert!(
+        session
+            .compile_model_strict_reachable_uncached_with_recovery("Root")
+            .requested_succeeded()
+    );
+}

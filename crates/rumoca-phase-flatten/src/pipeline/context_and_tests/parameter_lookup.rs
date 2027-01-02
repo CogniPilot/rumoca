@@ -34,7 +34,6 @@ impl Context {
             translation: Default::default(),
             call_results: rumoca_ir_flat::CallResults::default(),
             constant_values: rustc_hash::FxHashMap::default(),
-            constant_values_by_def_id: rustc_hash::FxHashMap::default(),
             constant_values_by_scope: rustc_hash::FxHashMap::default(),
             constant_values_by_declaration: rustc_hash::FxHashMap::default(),
             constant_exposing_scopes: rustc_hash::FxHashMap::default(),

@@ -17,6 +17,9 @@ const KEYS = {
     clientId: 'oauth:openai:client_id',
     hostId: 'oauth:openai:host_id',
     notice: 'oauth:openai:first_sign_in_notice',
+    // Revocation generation contains no secret and is deliberately outside
+    // the forgotten prefix; stale tabs must not mistake deletion for generation zero.
+    generation: 'auth-generation:openai',
 };
 
 export function createOAuthPkceStrategy({
@@ -25,6 +28,9 @@ export function createOAuthPkceStrategy({
     fetchImpl = (...args) => globalThis.fetch(...args),
     now = () => Date.now(),
     pendingStorage = globalThis.sessionStorage,
+    store = kv,
+    sdkLoader = loadSdk,
+    locks = globalThis.navigator?.locks,
 }) {
     const resource = config.openaiApiBase;
     let refreshInFlight = null;
@@ -38,7 +44,7 @@ export function createOAuthPkceStrategy({
     // oauth4webapi refuses plain-http endpoints unless allowed; only a local
     // test authorization server is ever http.
     async function requestOptions(extra = {}) {
-        const { oauth } = await loadSdk();
+        const { oauth } = await sdkLoader();
         const options = { ...extra, [oauth.customFetch]: fetchImpl };
         if (config.openaiTokenUrl.startsWith('http:')) {
             options[oauth.allowInsecureRequests] = true;
@@ -46,35 +52,42 @@ export function createOAuthPkceStrategy({
         return options;
     }
 
-    async function hostId() {
-        let id = await kv.get(KEYS.hostId);
-        if (!id) {
-            id = `urn:uuid:${crypto.randomUUID()}`;
-            await kv.set(KEYS.hostId, id);
-        }
-        return id;
-    }
-
     async function activeClientId() {
         if (signIn.mode === 'hosted') return signIn.clientId;
-        return (await kv.get(KEYS.clientId)) || DYNAMIC_CLIENT_ID;
+        return (await store.get(KEYS.clientId)) || DYNAMIC_CLIENT_ID;
+    }
+
+    async function beginIdentity() {
+        return store.atomic([KEYS.generation, KEYS.hostId, KEYS.clientId], (values) => {
+            const host = values.get(KEYS.hostId) || `urn:uuid:${crypto.randomUUID()}`;
+            return {
+                set: [[KEYS.hostId, host]],
+                result: {
+                    host,
+                    generation: values.get(KEYS.generation),
+                    clientId: signIn.mode === 'hosted' ? signIn.clientId : values.get(KEYS.clientId) || DYNAMIC_CLIENT_ID,
+                },
+            };
+        });
     }
 
     async function begin() {
-        const { oauth } = await loadSdk();
+        const { oauth } = await sdkLoader();
         const verifier = oauth.generateRandomCodeVerifier();
+        const identity = await beginIdentity();
         const attempt = {
             verifier,
             state: oauth.generateRandomState(),
             nonce: oauth.generateRandomNonce(),
             redirectUri: signIn.redirectUri,
-            clientId: await activeClientId(),
+            clientId: identity.clientId,
+            generation: identity.generation,
         };
         const url = new URL(config.openaiAuthorizeUrl);
         const params = {
             response_type: 'code',
             client_id: attempt.clientId,
-            ext_agent_host_id: await hostId(),
+            ext_agent_host_id: identity.host,
             redirect_uri: attempt.redirectUri,
             scope: SCOPES,
             resource,
@@ -88,6 +101,9 @@ export function createOAuthPkceStrategy({
         }
         for (const [name, value] of Object.entries(params)) {
             url.searchParams.set(name, value);
+        }
+        if ((await store.get(KEYS.generation)) !== attempt.generation) {
+            throw new Error('Sign-in was cancelled.');
         }
         pendingStorage.setItem(PENDING_KEY, JSON.stringify(attempt));
         return url.toString();
@@ -106,7 +122,7 @@ export function createOAuthPkceStrategy({
     }
 
     async function verifyIdToken(idToken, clientId, nonce) {
-        const { createLocalJWKSet, jwtVerify } = await loadSdk();
+        const { createLocalJWKSet, jwtVerify } = await sdkLoader();
         const discovery = await fetchImpl(
             `${config.openaiIssuer}/.well-known/openid-configuration`,
         );
@@ -148,7 +164,7 @@ export function createOAuthPkceStrategy({
         if (!state) return null;
         const attempt = takePending(state);
         if (!attempt) return null;
-        const { oauth } = await loadSdk();
+        const { oauth } = await sdkLoader();
         if (url.searchParams.has('error')) {
             throw new Error(
                 `Sign-in was not completed: ${url.searchParams.get('error_description') || url.searchParams.get('error')}`,
@@ -181,14 +197,18 @@ export function createOAuthPkceStrategy({
         );
         const claims = await verifyIdToken(tokens.id_token, clientId, attempt.nonce);
         const record = { ...toRecord(tokens), sub: claims.sub };
-        const firstSignIn = (await kv.get(KEYS.notice)) === null;
-        if (attempt.clientId === DYNAMIC_CLIENT_ID) await kv.set(KEYS.clientId, clientId);
-        await kv.set(KEYS.tokens, record);
-        return { sub: claims.sub, firstSignIn };
+        const committed = await store.atomic([KEYS.generation, KEYS.notice], (values) => {
+            if (values.get(KEYS.generation) !== (attempt.generation ?? null)) return { result: null };
+            const set = [[KEYS.tokens, record]];
+            if (attempt.clientId === DYNAMIC_CLIENT_ID) set.push([KEYS.clientId, clientId]);
+            return { set, result: { sub: claims.sub, firstSignIn: values.get(KEYS.notice) === null } };
+        });
+        if (!committed) throw new Error('Sign-in was cancelled.');
+        return committed;
     }
 
-    async function refresh(record) {
-        const { oauth } = await loadSdk();
+    async function refresh(record, generation) {
+        const { oauth } = await sdkLoader();
         const client = { client_id: await activeClientId() };
         const response = await oauth.refreshTokenGrantRequest(
             authorizationServer,
@@ -201,26 +221,51 @@ export function createOAuthPkceStrategy({
         try {
             tokens = await oauth.processRefreshTokenResponse(authorizationServer, client, response);
         } catch (error) {
-            await kv.delete(KEYS.tokens);
+            const current = await replaceCurrentToken(record, generation, null);
+            if (current) return current;
             throw new Error(`Your ChatGPT session expired; sign in again. (${error.message})`);
         }
         // Access token, expiry, scopes and the rotated refresh token replace
         // the stored record together.
         const next = toRecord(tokens, record);
-        await kv.set(KEYS.tokens, next);
-        return next;
+        const current = await replaceCurrentToken(record, generation, next);
+        if (!current) throw new Error('ChatGPT sign-in was removed while refreshing.');
+        return current;
+    }
+
+    async function replaceCurrentToken(record, generation, next) {
+        return store.atomic([KEYS.generation, KEYS.tokens], (values) => {
+            if (values.get(KEYS.generation) !== generation) return { result: null };
+            const current = values.get(KEYS.tokens);
+            if (!current) return { result: null };
+            if (current.refreshToken !== record.refreshToken || current.accessToken !== record.accessToken || current.expiresAt !== record.expiresAt) {
+                return { result: current };
+            }
+            return next
+                ? { set: [[KEYS.tokens, next]], result: next }
+                : { delete: [KEYS.tokens], result: null };
+        });
     }
 
     // The stored record is read inside the single-flight so a caller that
     // arrives after a rotation never refreshes with the spent refresh token.
     async function currentRecord() {
-        const record = await kv.get(KEYS.tokens);
+        const { record, generation } = await store.atomic([KEYS.tokens, KEYS.generation], (values) => ({
+            result: { record: values.get(KEYS.tokens), generation: values.get(KEYS.generation) },
+        }));
         if (!record) throw new Error('Not signed in to ChatGPT.');
-        return record.expiresAt - now() > REFRESH_MARGIN_MS ? record : await refresh(record);
+        const current = record.expiresAt - now() > REFRESH_MARGIN_MS ? record : await refresh(record, generation);
+        if ((await store.get(KEYS.generation)) !== generation) throw new Error('ChatGPT sign-in was removed.');
+        return current;
     }
 
     async function getAccessToken() {
-        refreshInFlight ??= currentRecord().finally(() => {
+        // A browser-wide lock prevents duplicate rotation in parallel tabs.
+        // The conditional token transaction remains the authority where locks
+        // are unavailable (and prevents resurrection after Forget in all cases).
+        refreshInFlight ??= (locks
+            ? locks.request('rumoca-assistant-openai-refresh', currentRecord)
+            : currentRecord()).finally(() => {
             refreshInFlight = null;
         });
         return (await refreshInFlight).accessToken;
@@ -229,16 +274,24 @@ export function createOAuthPkceStrategy({
     return {
         kind: 'oauth_pkce',
         signIn,
-        load: () => kv.get(KEYS.tokens),
+        load: () => store.get(KEYS.tokens),
         begin,
         completeFromUrl,
         getAccessToken,
-        markNoticeShown: () => kv.set(KEYS.notice, true),
+        markNoticeShown: () => store.set(KEYS.notice, true),
         async signOut() {
-            await kv.delete(KEYS.tokens);
+            pendingStorage?.removeItem(PENDING_KEY);
+            await store.atomic([], () => ({
+                set: [[KEYS.generation, crypto.randomUUID()]],
+                delete: [KEYS.tokens],
+            }));
         },
         async forget() {
-            await kv.deletePrefix('oauth:openai:');
+            pendingStorage?.removeItem(PENDING_KEY);
+            await store.atomic([], () => ({
+                set: [[KEYS.generation, crypto.randomUUID()]],
+                deletePrefix: 'oauth:openai:',
+            }));
         },
     };
 }

@@ -404,6 +404,8 @@ fn parse_dotted_name(tokens: &[LexToken], start: usize) -> Option<(Name, usize)>
     }
     Some((
         Name {
+            resolved_path: Vec::new(),
+            absolute: false,
             name: parts,
             def_id: None,
         },

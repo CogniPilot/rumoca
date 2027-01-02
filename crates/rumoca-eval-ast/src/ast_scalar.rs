@@ -14,6 +14,11 @@ pub trait AstScalarContext {
         None
     }
 
+    /// Only an Integer subscript context binds end to an ordinal.
+    fn integer_axis_end(&self) -> Option<i64> {
+        None
+    }
+
     fn lookup_integer(&self, expr: &Expression, scope: &str, depth: usize) -> Option<i64>;
 
     fn lookup_real(&self, _expr: &Expression, _scope: &str, _depth: usize) -> Option<f64> {
@@ -78,6 +83,31 @@ pub trait AstScalarContext {
     }
 }
 
+/// An integer literal exponent is a typed source fact, not an f64 that
+/// happens to be integral. Preserve its signed i64 domain through unary
+/// signs and grouping so structural folds agree with the Solve recurrence.
+fn integer_literal_exponent(expr: &Expression) -> Option<i64> {
+    match expr {
+        Expression::Terminal {
+            terminal_type: TerminalType::UnsignedInteger,
+            token,
+            ..
+        } => token.text.parse().ok(),
+        Expression::Parenthesized { inner, .. } => integer_literal_exponent(inner),
+        Expression::Unary {
+            op: OpUnary::Minus | OpUnary::DotMinus,
+            rhs,
+            ..
+        } => integer_literal_exponent(rhs)?.checked_neg(),
+        Expression::Unary {
+            op: OpUnary::Plus | OpUnary::DotPlus,
+            rhs,
+            ..
+        } => integer_literal_exponent(rhs),
+        _ => None,
+    }
+}
+
 pub fn eval_real<C: AstScalarContext>(
     expr: &Expression,
     ctx: &C,
@@ -122,6 +152,12 @@ pub fn eval_real<C: AstScalarContext>(
         }
         Expression::Binary { op, lhs, rhs, .. } => {
             let lhs = recurse(lhs)?;
+            if matches!(op, OpBinary::Exp | OpBinary::ExpElem)
+                && let Some(exponent) = integer_literal_exponent(rhs)
+            {
+                let value = rumoca_core::modelica_integer_power(lhs, exponent);
+                return value.is_finite().then_some(value);
+            }
             let rhs = recurse(rhs)?;
             // A structural fold must never manufacture a value from an
             // undefined operation: a non-finite result (overflow, 0-divisor
@@ -206,6 +242,55 @@ fn same_real(lhs: f64, rhs: f64) -> bool {
     lhs == rhs || lhs.to_bits() == rhs.to_bits()
 }
 
+/// Checked scalar arithmetic for a Modelica index (MLS §§10.5, 10.5.2).
+/// The caller supplies the current axis and resolves non-arithmetic leaves.
+/// Never descend through a nested reference with the enclosing axis's end.
+/// Division and exponentiation have Real type even for integral results.
+pub fn eval_integer_index(
+    expr: &Expression,
+    axis_end: &dyn Fn() -> Option<i64>,
+    resolve: &dyn Fn(&Expression) -> Option<i64>,
+) -> Option<i64> {
+    let recurse = |child| eval_integer_index(child, axis_end, resolve);
+    match expr {
+        Expression::Terminal {
+            terminal_type: TerminalType::UnsignedInteger,
+            token,
+            ..
+        } => token.text.parse().ok(),
+        Expression::Terminal {
+            terminal_type: TerminalType::End,
+            ..
+        } => axis_end(),
+        Expression::Parenthesized { inner, .. } => recurse(inner),
+        Expression::Unary { op, rhs, .. } => match op {
+            OpUnary::Minus | OpUnary::DotMinus => recurse(rhs)?.checked_neg(),
+            OpUnary::Plus | OpUnary::DotPlus => recurse(rhs),
+            _ => None,
+        },
+        Expression::Binary { op, lhs, rhs, .. } => {
+            index_binary_operator(op)?(recurse(lhs)?, recurse(rhs)?)
+        }
+        _ => resolve(expr),
+    }
+}
+
+/// Only operations that keep Integer operands in the Integer domain
+/// can establish an index, even when a Real result would be integral.
+pub fn index_binary_operator(op: &OpBinary) -> Option<impl FnOnce(i64, i64) -> Option<i64> + '_> {
+    match op {
+        OpBinary::Add
+        | OpBinary::AddElem
+        | OpBinary::Sub
+        | OpBinary::SubElem
+        | OpBinary::Mul
+        | OpBinary::MulElem => {
+            Some(move |lhs, rhs| rumoca_core::eval_ast_integer_binary(op, lhs, rhs))
+        }
+        _ => None,
+    }
+}
+
 pub fn eval_integer<C: AstScalarContext>(
     expr: &Expression,
     ctx: &C,
@@ -221,6 +306,10 @@ pub fn eval_integer<C: AstScalarContext>(
     let child_depth = depth.checked_add(1)?;
     let recurse = |expr| eval_integer(expr, ctx, scope, child_depth);
     match expr {
+        Expression::Terminal {
+            terminal_type: TerminalType::End,
+            ..
+        } => ctx.integer_axis_end(),
         Expression::Terminal {
             terminal_type: TerminalType::UnsignedInteger,
             token,

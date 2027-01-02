@@ -17,7 +17,7 @@ package SubmergedLamp "Single scattering along finite viewing rays in turbid wat
     lamps=min(limits.slots,max(0,lights));
     glows=min(limits.slots,max(0,hulls));
     sunSteps=noEvent(if thumbnail>.5 then 0 else daylight.active*min(limits.maxShafts,shafts));
-    steps=min(limits.maxSteps,noEvent(if detail<1.5 then 6 elseif detail<2.5 then 10 else limits.maxSteps));
+    steps=min(limits.maxSteps,noEvent(if detail<1.5 then 6.0 elseif detail<2.5 then 10.0 else limits.maxSteps));
     samples=noEvent(if thumbnail<.5 and offscreen<.5 and detail>2.5 and width*height<=2304000 then msaa else 0);
     bypass=noEvent(if offscreen>.5 and frame<0 and sunSteps+lamps+glows<=0 then 1 else 0);
   end Capture;
@@ -393,4 +393,9 @@ package SubmergedLamp "Single scattering along finite viewing rays in turbid wat
     green=max(0,g+noise*sqrt(.000003+.0001*max(0,g)));
     blue=max(0,b+noise*sqrt(.000003+.0001*max(0,b)));
   end LampExposure;
+  annotation(Documentation(info="<html>
+<p>The layout allows five independent light slots. Share the slot order between captures,
+shadow maps and integration so that a beam samples its own depth data along the viewing
+ray.</p>
+</html>"));
 end SubmergedLamp;

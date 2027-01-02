@@ -283,4 +283,9 @@ package SailView "Reference sailcloth cuts, batten pockets and telltale windows"
     z=az+(remaining*dz+dx*inset)/max(tolerance,length);
     advance=noEvent(if finished>0 then remaining-length else remaining+.009);
   end Stitch;
+  annotation(Documentation(info="<html>
+<p>The reference cloth uses six rows and four columns. Follow the ordering in
+<code>Section</code> for the port offsets when comparing the reference shape with measured
+sail geometry.</p>
+</html>"));
 end SailView;

@@ -25,6 +25,16 @@ tool interchange.
   annotation, schema-valid under the manifest's `Annotations` list) record the
   BLAKE3 digest of the refined Solve block the C was printed from.
 
+## Directory targets
+
+The built-in manifest declares the structured reference for both Algorithm
+Code artifacts. Version 1 copies that predate this declaration inherit the
+roles of their registered file IDs and templates. Keep these identities when
+renaming a copy. If declaring roles explicitly, mark both Algorithm Code
+artifacts with `structured_reference = true`. The executable, its header
+and its manifest must all use the emitted projection. The loader refuses
+conflicting roles before rendering.
+
 ## Safety-assurance status
 
 Production Code uses the same fixed-storage, bounded, non-recursive C subset as

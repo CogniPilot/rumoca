@@ -7,13 +7,12 @@
 //! the roster only shrinks, so such a row fails the quality gate.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use anyhow::Result;
 use rumoca_msl_quality::standalone::StandaloneTargets;
 use serde_json::Value;
 
-use crate::msl_tools::band_table::{self, BandRow, SimulationOutcomes};
+use crate::msl_tools::band_table::{self, BandRow, BandTable, SimulationOutcomes};
 
 use super::json_u64;
 
@@ -23,22 +22,18 @@ use super::json_u64;
 /// (`sim_ok`, `sim_target_models`) and the band table (the split), and a split
 /// that does not sum to the completions is stated, never hidden.
 pub(super) fn render_outcomes_section(
-    results_dir: &Path,
+    table: Option<&BandTable>,
     quality: &Value,
     targets: Option<&StandaloneTargets>,
 ) -> Result<String> {
     let simulated = json_u64(quality, "sim_ok").unwrap_or(0);
     let target = json_u64(quality, "sim_target_models").unwrap_or(0);
-    let path = band_table::band_table_path(results_dir);
-    if !path.is_file() {
+    let Some(table) = table else {
         return Ok(render_outcomes(simulated, target, None));
-    }
-    let table = band_table::load_band_table(&path)?;
+    };
     let mut text = render_outcomes(simulated, target, Some(&table.simulation_outcomes()));
     if let Some(targets) = targets {
-        text.push_str(&super::standalone_summary::render(
-            &table, quality, targets,
-        )?);
+        text.push_str(&super::standalone_summary::render(table, quality, targets)?);
     }
     Ok(text)
 }
@@ -104,19 +99,14 @@ fn excepted_kinds(outcomes: &SimulationOutcomes) -> String {
 }
 
 pub(super) fn render_soundness_section(
-    results_dir: &Path,
+    table: Option<&BandTable>,
     baseline: Option<&Value>,
-) -> Result<String> {
-    let path = band_table::band_table_path(results_dir);
-    if !path.is_file() {
-        return Ok("_No band table was produced in this run._\n".to_string());
-    }
-    let table = band_table::load_band_table(&path)?;
+) -> String {
+    let Some(table) = table else {
+        return "_No band table was produced in this run._\n".to_string();
+    };
     let roster = baseline.map(baseline_roster);
-    Ok(render_rows(
-        table.unexcepted_non_high_rows(),
-        roster.as_ref(),
-    ))
+    render_rows(table.unexcepted_non_high_rows(), roster.as_ref())
 }
 
 fn baseline_roster(baseline: &Value) -> BTreeSet<String> {

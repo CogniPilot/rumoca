@@ -111,9 +111,9 @@ fn lower_artifacts(
             solve::ContinuousSolveArtifacts {
                 structural: solve::ContinuousStructuralArtifacts::default(),
                 mass_matrix,
-                implicit_jacobian_v,
+                implicit_jacobian_v: implicit_jacobian_v.into(),
                 implicit_jacobian_v_scalar,
-                manifold_jacobian_v,
+                manifold_jacobian_v: manifold_jacobian_v.into(),
                 compact_full_jacobian_v,
                 full_jacobian_v,
             },
@@ -137,7 +137,7 @@ fn lower_artifacts(
         continuous,
         initialization: solve::InitializationSolveArtifacts {
             structural: solve::InitializationStructuralArtifacts::default(),
-            residual_jacobian_v: initialization_jacobian_v,
+            residual_jacobian_v: initialization_jacobian_v.into(),
             update_jacobian_v,
         },
         discrete,

@@ -379,4 +379,11 @@ package Fixtures "Downtown street and building hardware, metres in the asset fra
     bushY=ground+0.25-scale*minY;
     heading=index*0.8;
   end Planting;
+  annotation(Documentation(info="<html>
+<p>Use <a href=\"modelica://RumPakStd.Worlds.City.Fixtures.District\">District</a> to
+relate the kit's original lane width to the street dimensions in metres. Its road,
+curb and sidewalk dimensions locate the street hardware. For ground height at a point
+in the city's east, north, up frame, see
+<a href=\"modelica://RumPakStd.Worlds.City.Layout.elevation\">elevation</a>.</p>
+</html>"));
 end Fixtures;

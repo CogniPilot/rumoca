@@ -151,6 +151,7 @@ fn live_publish_diagnostics_stays_parse_only_for_small_sessions() {
                 active_source,
                 DiagnosticsTrigger::Live,
                 session_cache_stats(),
+                None,
             )
             .await;
 
@@ -199,6 +200,7 @@ fn save_publish_diagnostics_reuses_semantic_diagnostics_cache() {
                 active_source,
                 DiagnosticsTrigger::Save,
                 session_cache_stats(),
+                None,
             )
             .await;
         server
@@ -207,6 +209,7 @@ fn save_publish_diagnostics_reuses_semantic_diagnostics_cache() {
                 active_source,
                 DiagnosticsTrigger::Save,
                 session_cache_stats(),
+                None,
             )
             .await;
 
@@ -261,6 +264,7 @@ fn save_publish_diagnostics_skips_stale_requests_before_strict_compile() {
                         &active_source,
                         DiagnosticsTrigger::Save,
                         session_cache_stats(),
+                        None,
                         request_token,
                     )
                     .await

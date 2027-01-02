@@ -37,4 +37,9 @@ package Exp "Exponential coordinates (rotation vector); from_Quat is the princip
     // from_Quat is the principal log (|delta| <= pi), so local(retract(delta)) = delta needs |delta| < pi
     valid := delta * delta < (2.0 * asin(1.0))^2;
   end inDomain;
+  annotation(Documentation(info="<html>
+<p>The direction of the local vector is the rotation axis and its length is the angle in
+radians. Keep the length below &pi; to recover the same vector through the principal
+logarithm. Recenter the base before reaching a half-turn.</p>
+</html>"));
 end Exp;

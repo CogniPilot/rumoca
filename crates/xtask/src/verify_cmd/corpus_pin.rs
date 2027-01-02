@@ -74,8 +74,9 @@ mod roots;
 #[cfg(test)]
 mod tests;
 mod trace;
-pub(super) use trace::split_csv_record;
 mod verdict;
+
+pub(super) use trace::split_csv_record;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Args;

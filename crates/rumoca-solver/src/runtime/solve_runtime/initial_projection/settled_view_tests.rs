@@ -112,7 +112,8 @@ pub(super) fn settled_read_model() -> solve::SolveModel {
         solve::ComputeBlock::from_scalar_program_block(spanned_block(
             vec![affine_seed_row(&[(1, 1.0)])],
             "settled_view_initial_jvp.mo",
-        ));
+        ))
+        .into();
     crate::test_fixtures::derive_structural_artifacts(&mut model);
     model
 }

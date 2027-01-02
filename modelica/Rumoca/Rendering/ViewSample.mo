@@ -6,6 +6,10 @@ package ViewSample "Coordinate, visibility and radiance equations for primary vi
   equation
     clipX = 2*px/width - 1;
     clipY = 1 - 2*py/height;
+    annotation(Documentation(info="<html>
+<p>Supply positive image dimensions. The corner <code>{0,0}</code> maps to <code>{-1,1}</code>
+in clip coordinates. To sample the centre of the first pixel, pass <code>{0.5,0.5}</code>.</p>
+</html>"));
   end ScreenPoint;
 
   model PrimaryRay "Unit direction from the eye to a sample in the same frame"
@@ -24,6 +28,11 @@ package ViewSample "Coordinate, visibility and radiance equations for primary vi
     rayY = dy*inverse;
     rayZ = dz*inverse;
     forwardCosine = -rayZ;
+    annotation(Documentation(info="<html>
+<p>The direction is the sample position minus the eye position divided by the range in metres.
+At coincident positions the result is zero. Check the range before relying on a unit
+direction.</p>
+</html>"));
   end PrimaryRay;
 
   model ViewportPixel "Map a physical pixel in a subviewport to upper-left Earth frame pixels"
@@ -249,4 +258,11 @@ package ViewSample "Coordinate, visibility and radiance equations for primary vi
     blue=frontB+through*(airB+(1-opacity)*solidB);
     alpha=1;
   end RayScene;
+  annotation(Documentation(info="<html>
+<p>Start with <a href=\"modelica://Rumoca.Rendering.ViewSample.ScreenPoint\">ScreenPoint</a>
+for upper-left image coordinates. Use
+<a href=\"modelica://Rumoca.Rendering.ViewSample.PrimaryRay\">PrimaryRay</a> for a sample and
+eye in the same three-dimensional frame. In camera coordinates, forward points along negative
+Z.</p>
+</html>"));
 end ViewSample;

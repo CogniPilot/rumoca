@@ -205,4 +205,14 @@ package CapsuleLoads "Contact gradients on the accepted sphere and capsule featu
       load := segments(a,b,witness,seed,xy,regularize);
     end if;
   end pairLoad;
+  annotation(Documentation(info="<html>
+<p>These functions propagate sensitivities of capsule contacts back to the two shapes.
+Pass the witness and its sensitivity weights to
+<a href=\"modelica://Rumoca.MultiBodyLie.CapsuleLoads.pairLoad\">pairLoad</a> in the
+same geometry order as the forward calculation. The moments refer to the geometry
+centres.</p>
+<p>If the forward projection used a regularized segment denominator, use the same choice
+for <code>regularizeProjection</code>. It defaults to the value of
+<code>regularize</code>.</p>
+</html>"));
 end CapsuleLoads;

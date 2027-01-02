@@ -2,20 +2,25 @@
 
 ## Clone and Build
 
-Install the Rust toolchain pinned by `rust-toolchain.toml`, then:
+Use Git and the Rust toolchain pinned in `rust-toolchain.toml`.
+Check the [native prerequisites](https://github.com/CogniPilot/rumoca/blob/main/CONTRIBUTING.md#local-prerequisites)
+for your platform. From a new checkout, compile one small example first.
 
 ```bash
 git clone https://github.com/CogniPilot/rumoca
 cd rumoca
-cargo build --workspace
+cargo run --locked -p rumoca -- compile examples/models/SympyDecay.mo --model SympyDecay --emit dae-mo
 ```
+
+Look for the equation equivalent to `der(x) = -k*x`. The compiler may
+print it with all terms on one side. This model has no external library
+dependencies. To build the rest of the workspace, run `cargo build --workspace`.
 
 ## Install the Developer CLI
 
-The repository uses an `xtask` developer CLI (the
-[cargo-xtask](https://github.com/matklad/cargo-xtask) convention) for every
-verification, packaging, and maintenance workflow. Install the standalone
-launcher and the repo hooks once:
+The repository provides `cargo xtask` through a Cargo alias. Run
+`cargo xtask --help` to see the available commands. For a standalone
+launcher and local hooks, run the following once.
 
 ```bash
 cargo xtask repo cli install     # `xtask` on PATH + shell completions
@@ -34,17 +39,13 @@ cargo xtask repo modelica-deps ensure
 Downloads the pinned MSL and CMM versions into `target/`, which the
 examples, tests, and committed VS Code settings expect.
 
-## Sanity Check
+## Choose a check
 
-```bash
-cargo xtask verify quick
-```
-
-This runs the same verification surface as GitHub CI except the slow
-full-MSL parity gate. It expects the local prerequisites CI installs:
-`cargo-llvm-cov`, Node/npm, and the wasm Rust target/tooling. For the
-narrow loops you will actually iterate with, see
-[Testing and Quality Gates](./testing.md).
+Use `cargo test -p rumoca-phase-parse` for a focused parser change.
+For the broader sequence, `cargo xtask verify quick` includes full Modelica
+Standard Library (MSL) parity and the pinned corpus. Set up the model
+libraries before running it. [Testing and Quality Gates](./testing.md)
+lists the stages and the extra tools required by `verify full`.
 
 ## Editor Setup
 
@@ -58,7 +59,5 @@ extension itself.
 
 1. Read [Pipeline Overview](../compiler/pipeline-overview.md) if you have
    not yet.
-2. Read [Where the Rules Live](./specs-process.md) — five minutes that
-   will save your first review round.
-3. Pick the chapter for the area you are changing; it links the owning
-   spec.
+2. Read [Where the Rules Live](./specs-process.md).
+3. Follow the links in the chapter for your area to its governing spec.

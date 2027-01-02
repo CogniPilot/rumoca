@@ -4,6 +4,8 @@
 //! used by both equation flattening and algorithm processing.
 
 #[cfg(test)]
+mod tests;
+#[cfg(test)]
 use rumoca_core::Token;
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::{ComponentRefPart, ComponentReference, Expression, ForIndex, QualifiedName};
@@ -945,6 +947,3 @@ fn qualify_sub_inner(
         rumoca_ir_ast::Subscript::Empty => rumoca_ir_ast::Subscript::Empty,
     }
 }
-
-#[cfg(test)]
-mod tests;

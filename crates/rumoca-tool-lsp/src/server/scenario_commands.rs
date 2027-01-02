@@ -8,7 +8,12 @@ use rumoca_compile::codegen::targets::{
     validate_solve_target_capabilities, validate_solve_target_capabilities_with_calls,
 };
 use rumoca_compile::codegen::{SolveTemplateRenderer, render_dae_template_with_name};
-use rumoca_compile::scenario::resolve_scenario_codegen_target;
+use rumoca_compile::compile_products::{OutputRecord, publish_rendered_files};
+use rumoca_compile::scenario::{
+    ScenarioConfigFile, parse_scenario_config_file, resolve_scenario_codegen_target,
+    scenario_codegen_output_path, scenario_config_full_to_json_for_path,
+    scenario_config_response_for_path,
+};
 
 fn builtin_template_descriptors() -> Vec<rumoca_compile::codegen::targets::BuiltinTargetDescriptor>
 {
@@ -24,18 +29,81 @@ fn builtin_template_descriptors() -> Vec<rumoca_compile::codegen::targets::Built
     descriptors
 }
 
+struct CodegenMaterialization {
+    config: ScenarioConfigFile,
+    output: PathBuf,
+    record: OutputRecord,
+}
+
+impl CodegenMaterialization {
+    fn admit(path: &Path, text: &str, model: &str, target: &str) -> anyhow::Result<Self> {
+        let config = parse_scenario_config_file(text)?;
+        anyhow::ensure!(
+            config.rumoca.task == ScenarioTask::Codegen,
+            "a materialized target requires a codegen scenario"
+        );
+        anyhow::ensure!(
+            config.model.name.as_deref().map(str::trim) == Some(model)
+                && config.codegen.target.as_deref().map(str::trim) == Some(target),
+            "model or target changed; rerun the selected scenario"
+        );
+        let output = scenario_codegen_output_path(path, &config)?;
+        let record = OutputRecord::target(path, target, Some(model), Some(&output))?;
+        record.invalidate()?;
+        Ok(Self {
+            config,
+            output,
+            record,
+        })
+    }
+
+    fn response(&self, target: &str, files: Vec<RenderedTargetFile>) -> anyhow::Result<Value> {
+        let paths = publish_rendered_files(
+            &self.record,
+            &self.output,
+            files.into_iter().map(|file| (file.path, file.content)),
+        )?;
+        Ok(json!({
+            "ok": true,
+            "target": target,
+            "paths": paths,
+            "outputRoot": self.output,
+        }))
+    }
+}
+
+fn codegen_response(
+    target: &str,
+    files: Vec<RenderedTargetFile>,
+    materialization: Option<&CodegenMaterialization>,
+) -> Value {
+    match materialization {
+        Some(owner) => match owner.response(target, files) {
+            Ok(result) => result,
+            Err(error) => ModelicaLanguageServer::simulation_error_value(error.to_string()),
+        },
+        None => json!({"ok": true, "target": target, "files": files}),
+    }
+}
+
 impl ModelicaLanguageServer {
     pub(super) async fn simulation_request_settings_for_model_prewarm(
         &self,
         model: &str,
     ) -> SimulationRequestSettings {
-        let fallback = EffectiveSimulationConfig::default();
+        let mut fallback = EffectiveSimulationConfig::default();
+        fallback.source_root_paths = self.source_root_paths.read().await.clone();
         let Some(workspace_root) = self.workspace_root.read().await.clone() else {
             return simulation_request_settings_from_effective(&fallback);
         };
-        load_simulation_snapshot_for_model(&workspace_root, model, &fallback)
+        let mut settings = load_simulation_snapshot_for_model(&workspace_root, model, &fallback)
             .map(|snapshot| simulation_request_settings_from_effective(&snapshot.effective))
-            .unwrap_or_else(|_| simulation_request_settings_from_effective(&fallback))
+            .unwrap_or_else(|_| simulation_request_settings_from_effective(&fallback));
+        // Prewarming is a compiler cache optimization, not a scenario launch.
+        // It may never import roots from a different logical profile into the
+        // current editing view.
+        settings.source_root_paths = fallback.source_root_paths;
+        settings
     }
 
     pub(super) async fn prewarm_simulation_model_for_uri(
@@ -113,7 +181,10 @@ impl ModelicaLanguageServer {
                 Err(error) => return Some(Self::simulation_error_value(error)),
             },
         };
-        Some(scenario_config_response(&source))
+        Some(scenario_config_response_for_path(
+            &source,
+            &uri.to_file_path().ok()?,
+        ))
     }
 
     pub(super) async fn execute_get_scenario_config_full(
@@ -136,7 +207,8 @@ impl ModelicaLanguageServer {
                 Err(error) => return Some(Self::simulation_error_value(error)),
             },
         };
-        let mut response = scenario_config_full_to_json(&source);
+        let mut response =
+            scenario_config_full_to_json_for_path(&source, &uri.to_file_path().ok()?);
         if let Some(obj) = response.as_object_mut() {
             obj.insert("uri".to_string(), Value::String(uri.to_string()));
         }
@@ -218,8 +290,32 @@ impl ModelicaLanguageServer {
             return Some(Self::simulation_error_value("target is required"));
         }
 
+        let materialization = if obj.get("materialize").and_then(Value::as_bool) == Some(true) {
+            let path = match uri.to_file_path() {
+                Ok(path) if is_scenario_config_uri(&uri) => path,
+                _ => {
+                    return Some(Self::simulation_error_value(
+                        "materialization requires a selected scenario file",
+                    ));
+                }
+            };
+            let text = match self.open_document_source_for_uri(&uri).await {
+                Ok(text) => text,
+                Err(error) => return Some(Self::simulation_error_value(error)),
+            };
+            match CodegenMaterialization::admit(&path, &text, &model, &target_name) {
+                Ok(owner) => Some(owner),
+                Err(error) => return Some(Self::simulation_error_value(error.to_string())),
+            }
+        } else {
+            None
+        };
         let mut request_token = self.begin_analysis_request().await;
-        let (_focus_uri, uri_path, source) = match self.simulation_focus_for_uri(&uri).await {
+        let focus = match &materialization {
+            Some(owner) => self.simulation_focus_for_config(&uri, &owner.config).await,
+            None => self.simulation_focus_for_uri(&uri).await,
+        };
+        let (_focus_uri, uri_path, source) = match focus {
             Ok(focus) => focus,
             Err(error) => return Some(Self::simulation_error_value(error)),
         };
@@ -259,11 +355,11 @@ impl ModelicaLanguageServer {
         let target_path = resolve_scenario_codegen_target(&target_base_path, &target_name);
         if raw_jinja_target(&target_path) {
             return match render_raw_jinja_target(compiled.dae.as_ref(), &model, &target_path) {
-                Ok(files) => Some(json!({
-                    "ok": true,
-                    "target": target_name,
-                    "files": files,
-                })),
+                Ok(files) => Some(codegen_response(
+                    &target_name,
+                    files,
+                    materialization.as_ref(),
+                )),
                 Err(error) => Some(Self::simulation_error_value(format!(
                     "target render failed: {error}",
                 ))),
@@ -287,11 +383,11 @@ impl ModelicaLanguageServer {
             }
         };
         match rendered {
-            Ok(files) => Some(json!({
-                "ok": true,
-                "target": target_name,
-                "files": files,
-            })),
+            Ok(files) => Some(codegen_response(
+                &target_name,
+                files,
+                materialization.as_ref(),
+            )),
             Err(error) => Some(Self::simulation_error_value(format!(
                 "target render failed: {error}",
             ))),
@@ -313,14 +409,60 @@ impl ModelicaLanguageServer {
         let model = obj.get("model").and_then(Value::as_str)?.to_string();
         let fallback = parse_fallback_simulation(obj.get("fallback"))?;
 
-        let snapshot =
-            load_simulation_snapshot_for_model(&workspace_root, &model, &fallback).ok()?;
-        let waited_for_existing_prewarm = self
-            .wait_for_simulation_model_prewarm_for_open_document_if_current(&model)
-            .await;
-        if !waited_for_existing_prewarm {
-            self.prewarm_simulation_model_for_open_document(&model, &snapshot.effective)
+        let snapshot = if let Some(uri) = obj.get("uri").and_then(Value::as_str) {
+            let uri = Url::parse(uri).ok()?;
+            let path = uri.to_file_path().ok()?;
+            let source = match obj.get("source").and_then(Value::as_str) {
+                Some(source) => source.to_string(),
+                None => match self.open_document_source_for_uri(&uri).await {
+                    Ok(source) => source,
+                    Err(error) => return Some(Self::simulation_error_value(error)),
+                },
+            };
+            // The UI fallback is not a second source-root authority. Resolve
+            // workspace context for the selected path, append that scenario's
+            // roots in the compile owner, and host-local roots last.
+            let mut fallback = fallback;
+            let workspace = match WorkspaceConfig::load(&workspace_root, &path) {
+                Ok(config) => config,
+                Err(error) => return Some(Self::simulation_error_value(error.to_string())),
+            };
+            fallback.source_root_paths = workspace.effective_source_roots_for(&path);
+            match rumoca_compile::scenario::simulation_snapshot_for_scenario(
+                &workspace_root,
+                &path,
+                &source,
+                &model,
+                &fallback,
+            ) {
+                Ok(mut snapshot) => {
+                    snapshot.effective.source_root_paths = merge_source_root_paths(
+                        &snapshot.effective.source_root_paths,
+                        &self.initial_source_root_paths.read().await,
+                    );
+                    snapshot
+                }
+                Err(error) => return Some(Self::simulation_error_value(error.to_string())),
+            }
+        } else {
+            match load_simulation_snapshot_for_model(&workspace_root, &model, &fallback) {
+                Ok(snapshot) => snapshot,
+                Err(error) => return Some(Self::simulation_error_value(error.to_string())),
+            }
+        };
+        // A read-only model lookup may prewarm its already matching semantic
+        // identity. A selected scenario runs through its own source view; no
+        // speculative load may pollute the root session with another profile.
+        if obj.get("uri").is_none()
+            && snapshot.effective.source_root_paths == *self.source_root_paths.read().await
+        {
+            let waited = self
+                .wait_for_simulation_model_prewarm_for_open_document_if_current(&model)
                 .await;
+            if !waited {
+                self.prewarm_simulation_model_for_open_document(&model, &snapshot.effective)
+                    .await;
+            }
         }
         Some(json!({
             "preset": snapshot
@@ -331,6 +473,7 @@ impl ModelicaLanguageServer {
             "effective": simulation_settings_to_json(&snapshot.effective),
             "scenarioPath": snapshot.scenario_path,
             "diagnostics": snapshot.diagnostics,
+            "parameterOverrides": snapshot.parameter_overrides,
         }))
     }
 
@@ -728,11 +871,9 @@ fn render_algorithm_code_source_files(
     // Solve refinement (#483), refined before any file renders.
     let sources = rumoca_core::SourceMap::new();
     let renderer = if manifest.ir == TargetTemplateIr::AlgorithmBlock {
-        let block = crate::refine_algorithm_block(&package, manifest.algorithm_block_profile()?)
+        let block = crate::refine_algorithm_package(&package, manifest.algorithm_block_profile()?)
             .map_err(|error| anyhow::anyhow!("Solve refinement refused the target: {error}"))?;
-        rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::with_solve_block(
-            &package, &block, &sources,
-        )?
+        rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::from_refinement(&block, &sources)?
     } else {
         rumoca_phase_codegen::AlgorithmCodeTemplateRenderer::new(&package, &sources)?
     };

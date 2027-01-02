@@ -6,7 +6,6 @@ use super::inheritance;
 use super::type_overrides::resolve_redeclare_value_def_id;
 use super::{
     InstantiateError, InstantiateResult, find_class_in_tree, is_type_subtype, location_to_span,
-    type_names_match,
 };
 
 /// Type information for a component, resolved from the class tree.
@@ -58,6 +57,16 @@ pub(super) fn type_package_origin(
     let lookup = declared_in.and_then(|id| lexical_root(tree, id, &head.text));
     let member_of = lookup.and_then(|(_, owner)| owner);
     let Some((_, members)) = rest.split_last() else {
+        // A single token can be a renamed or imported qualified type.
+        // Use the route selected by Resolve, never the terminal ID alone.
+        if let [.., package, target] = component.type_name.resolved_path.as_slice()
+            && Some(*target) == component.type_def_id
+        {
+            return Some(TypePackageOrigin::Qualified {
+                package: *package,
+                member_of: None,
+            });
+        }
         return member_of.map(TypePackageOrigin::Member);
     };
     // Resolve can omit the package for a relative path to a type the
@@ -88,8 +97,24 @@ fn builtin_type_id(tree: &ast::ClassTree, name: &str) -> Option<TypeId> {
 }
 
 /// Resolve MLS predefined types registered in the class-tree type table.
-fn predefined_type_id(tree: &ast::ClassTree, name: &str) -> Option<TypeId> {
-    tree.type_table.lookup(name)
+fn predefined_type_id(
+    tree: &ast::ClassTree,
+    component: &ast::Component,
+    name: &str,
+) -> Option<TypeId> {
+    if let Some(resolved) = component.type_def_id.or(component.type_name.def_id) {
+        let name = rumoca_core::BUILTIN_TYPES.iter().find(|name| {
+            tree.scope_tree
+                .predefined_member(&ComponentPath::from_flat_path(name))
+                == Some(resolved)
+        })?;
+        return tree.type_table.lookup(name);
+    }
+    // Source names must have been resolved before instantiation. This
+    // compatibility entry is used by isolated fixture-only component tests.
+    (!component.type_name.absolute)
+        .then(|| tree.type_table.lookup(name))
+        .flatten()
 }
 
 /// MLS §3.8.3: Integer, Boolean, String, and enumeration components are
@@ -181,21 +206,6 @@ pub(super) fn is_type_compatible_with_def_id(
         return true;
     }
 
-    if type_names_match(tree, outer_type, inner_type) {
-        return true;
-    }
-
-    is_type_subtype(tree, inner_type, outer_type)
-}
-
-/// Check if inner type is compatible with outer type (for tests and simple cases).
-/// Inner must be a subtype of outer for compatibility.
-#[cfg(test)]
-pub(super) fn is_type_compatible(
-    tree: &ast::ClassTree,
-    outer_type: &str,
-    inner_type: &str,
-) -> bool {
     is_type_subtype(tree, inner_type, outer_type)
 }
 
@@ -236,7 +246,7 @@ pub(super) fn lookup_type_info<'a>(
     comp: &ast::Component,
     type_name: &str,
 ) -> InstantiateResult<TypeInfo<'a>> {
-    let predefined_type_id = predefined_type_id(tree, type_name);
+    let predefined_type_id = predefined_type_id(tree, comp, type_name);
     let mut class_def = comp
         .type_def_id
         .or(comp.type_name.def_id)

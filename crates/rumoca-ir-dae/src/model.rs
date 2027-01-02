@@ -1,4 +1,6 @@
 mod construction_checks;
+mod root_metadata;
+pub use root_metadata::{DaeRootKind, PartialRoot};
 mod domains;
 mod evaluable;
 mod external_functions;
@@ -216,7 +218,7 @@ pub(crate) use construction_checks::{
 /// 67 retains ordered procedure statements inside function bodies.
 /// 68 preserves event calls of functions declaring no results.
 /// 69 carries parameter-bound time table activation and origin expressions.
-pub const DAE_SCHEMA_VERSION: u16 = 69;
+pub const DAE_SCHEMA_VERSION: u16 = 70;
 
 pub use domains::Domains;
 pub(crate) use domains::insert_domain;
@@ -797,6 +799,17 @@ struct FrozenStorage {
 }
 
 /// Immutable, valid-by-construction current-schema DAE.
+///
+/// ```compile_fail
+/// fn clear_partial(root: rumoca_ir_dae::Dae) {
+///     let _ = root.with_partial_root(None);
+/// }
+/// ```
+/// ```compile_fail
+/// fn replace_tables(root: rumoca_ir_dae::Dae) {
+///     let _ = root.with_external_tables(Vec::new());
+/// }
+/// ```
 #[derive(Debug, Serialize)]
 pub struct Dae {
     schema_version: u16,
@@ -814,15 +827,7 @@ pub struct Dae {
     /// Set when the root class is declared `partial` (MLS §4.6). The class
     /// compiles and is classified, but it is not a simulation model, so Solve
     /// lowering refuses it (`EL008`).
-    partial_root: Option<PartialRoot>,
-}
-
-/// A root class declared `partial` (MLS §4.6), and where its name is declared
-/// when the source records it. Partial-ness never depends on the span: a root
-/// without a recorded location is still partial, and its refusal is unspanned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PartialRoot {
-    pub span: Option<rumoca_core::Span>,
+    root_kind: DaeRootKind,
 }
 
 impl Dae {
@@ -834,6 +839,27 @@ impl Dae {
     where
         F: for<'dae> FnOnce(&mut DaeConstruction<'dae>) -> Result<(), DaeConstructionError>,
     {
+        Self::construct_with_metadata(
+            source_map,
+            DaeRootKind::Complete { span: None },
+            Vec::new(),
+            build,
+        )
+    }
+
+    /// Build the metadata and aggregate together; successful roots never expose
+    /// metadata replacement. The declaration kind is an explicit source-owner
+    /// input, not inferred from variable names or numerical balance.
+    pub fn construct_with_metadata<F>(
+        source_map: SourceMap,
+        root_kind: DaeRootKind,
+        external_tables: Vec<ExternalTableData>,
+        build: F,
+    ) -> Result<Self, DaeConstructionError>
+    where
+        F: for<'dae> FnOnce(&mut DaeConstruction<'dae>) -> Result<(), DaeConstructionError>,
+    {
+        root_metadata::check(&source_map, root_kind, &external_tables)?;
         let mut storage = Storage::default();
         {
             let mut construction = DaeConstruction {
@@ -851,31 +877,22 @@ impl Dae {
             source_map,
             storage,
             active_discrete_scalar_count,
-            external_tables: Vec::new(),
-            partial_root: None,
+            external_tables,
+            root_kind,
         })
     }
 
-    /// Record that the root class is declared `partial`. Set once by the DAE
-    /// construction phase, and carried by every replay of this DAE.
-    #[must_use]
-    pub fn with_partial_root(mut self, partial_root: Option<PartialRoot>) -> Self {
-        self.partial_root = partial_root;
-        self
+    /// The declaration kind issued with this checked root.
+    pub fn root_kind(&self) -> DaeRootKind {
+        self.root_kind
     }
 
-    /// The root class, when it is declared `partial` and so is not a simulation
-    /// model.
+    /// The root class, when it is declared `partial` and so is not a simulation model.
     pub fn partial_root(&self) -> Option<PartialRoot> {
-        self.partial_root
-    }
-
-    /// Attach the loaded native table descriptors produced by the constructor
-    /// fold. Consumed once by the DAE construction phase after `construct`.
-    #[must_use]
-    pub fn with_external_tables(mut self, external_tables: Vec<ExternalTableData>) -> Self {
-        self.external_tables = external_tables;
-        self
+        match self.root_kind {
+            DaeRootKind::Partial(root) => Some(root),
+            DaeRootKind::Complete { .. } => None,
+        }
     }
 
     /// The loaded native table descriptors carried by this DAE.

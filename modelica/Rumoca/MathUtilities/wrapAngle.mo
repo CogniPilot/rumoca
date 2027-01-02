@@ -4,5 +4,10 @@ function wrapAngle "Wrap an angle to the principal interval"
   output Real result(unit = "rad");
 algorithm
   result := atan2(sin(angle), cos(angle));
-  annotation(Inline = true);
+  annotation(Inline = true,
+    Documentation(info="<html>
+<p>The result is the principal angle in radians computed by <code>atan2(sin(angle),
+cos(angle))</code>. Values near a half-turn can jump between positive and negative
+&pi;. Wrap a difference of headings before comparing small changes near that boundary.</p>
+</html>"));
 end wrapAngle;

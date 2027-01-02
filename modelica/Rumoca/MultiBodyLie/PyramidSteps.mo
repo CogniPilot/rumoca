@@ -98,4 +98,13 @@ package PyramidSteps "Point operations for tiled unilateral solves"
   algorithm
     y := {x[2], if x[4]*(x[1]-x[2]) < x[5] or x[4]*sqrt(x[3]) < x[5] then 1.0 else 0.0};
   end converged;
+  annotation(Documentation(info="<html>
+<p>A four-sided friction pyramid replaces a circular friction cone with four edge
+directions. <a href=\"modelica://Rumoca.MultiBodyLie.PyramidSteps.project\">project</a>
+takes normal velocity, two tangential velocities and a friction coefficient. Each
+tangent contributes the normal velocity plus and minus the scaled tangent velocity.</p>
+<p>For example, <code>project({1,2,0,0.5})</code> gives <code>{2,0,1,1}</code>.
+<a href=\"modelica://Rumoca.MultiBodyLie.PyramidSteps.pullback\">pullback</a> maps edge
+forces to the normal and two tangent components.</p>
+</html>"));
 end PyramidSteps;

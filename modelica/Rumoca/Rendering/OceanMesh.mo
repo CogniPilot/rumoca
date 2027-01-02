@@ -339,4 +339,9 @@ package OceanMesh "Water surface, weather and exposure at an ocean observation"
     z=sqrt(max(.02,1-x*x-y*y));
     gain=.70+.30*max(0,(x*lightX+y*lightY+z*lightZ)/sqrt(x*x+y*y+z*z));
   end CloudLight;
+  annotation(Documentation(info="<html>
+<p><code>GridRing</code> builds nested squares that reach the horizon. When adding a local
+wake to the incident sea, use <code>SurfaceGradient</code> to account for the different sample
+spacings of the two height fields.</p>
+</html>"));
 end OceanMesh;

@@ -13,4 +13,8 @@ algorithm
       end for;
     end for;
   end for;
+  annotation(Documentation(info="<html>
+<p>Clip every pixel channel to the interval from 0 to 6 without changing the image shape. For
+example, a pixel with channels −1, 2 and 8 becomes 0, 2 and 6.</p>
+</html>"));
 end relu6;

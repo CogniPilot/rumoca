@@ -38,7 +38,9 @@ pub mod status_call_demands;
 
 pub use error::LowerError;
 pub use layout::build_var_layout;
-pub use lower::algorithm_block::{AlgorithmBlockLowerError, lower_algorithm_block};
+pub use lower::algorithm_block::{
+    AlgorithmBlockLowerError, AlgorithmBlockRefinement, lower_algorithm_block,
+};
 pub use lower::typed_functions::formal_stages::{
     FormalDerivativePrograms, FormalResidualAssertion, FormalResidualProgram, FormalStageProgram,
     lower_formal_derivative_stages,
@@ -46,7 +48,8 @@ pub use lower::typed_functions::formal_stages::{
 pub use lower::typed_functions::{CallLoweringError, FunctionAssertionMessage};
 pub use model_values::{
     LoweredSolveModel, SolveModelArithmetic, SolveModelLoweringError, SolveModelLoweringStage,
-    lower_solve_model, lower_solve_model_for_profile, lower_solve_model_with_call_arithmetic,
+    TrajectorySensitivityAdmission, lower_fmi_dae_solve_model, lower_solve_model,
+    lower_solve_model_for_profile, lower_solve_model_with_call_arithmetic,
     lower_solve_model_with_input_policy,
 };
 pub use sensitivity_parameters::{independent_tunable_parameters, select_sensitivity_parameters};
@@ -174,8 +177,24 @@ pub(crate) fn lower_selection(
     profile: RefreshProfile,
     arithmetic: SolveModelArithmetic,
 ) -> Result<LoweredSolvePackage, LowerError> {
-    let mut package =
-        lower_prepared_solve_package(&selection.primary, overrides, None, profile, arithmetic)?;
+    lower_selection_for_product(selection, overrides, profile, arithmetic, None)
+}
+
+fn lower_selection_for_product(
+    selection: &state_selection::PreparedSelection<'_>,
+    overrides: &std::collections::HashMap<String, f64>,
+    profile: RefreshProfile,
+    arithmetic: SolveModelArithmetic,
+    dae_mode: Option<&mut Option<solve::fmi::FmiDaeModeOutcome>>,
+) -> Result<LoweredSolvePackage, LowerError> {
+    let mut package = lower_prepared_solve_package(
+        &selection.primary,
+        overrides,
+        None,
+        profile,
+        arithmetic,
+        dae_mode,
+    )?;
     package.problem.continuous.reduced_chart_set.exchanges = selection.exchanges.clone();
     if !selection.alternates.is_empty() {
         chart_transfer::bind(&mut package.problem, 0, &selection.primary)?;
@@ -244,6 +263,7 @@ fn attach_alternate_chart_plans(
                 rows: base.row_arithmetic,
                 calls: primary_calls.arithmetic(),
             },
+            None,
         ) {
             Ok(lowered) => lowered.problem,
             Err(_) if exchange => {
@@ -353,10 +373,11 @@ fn lower_prepared_solve_package(
     primary: Option<&solve::SolveProblem>,
     profile: RefreshProfile,
     arithmetic: SolveModelArithmetic,
+    dae_mode: Option<&mut Option<solve::fmi::FmiDaeModeOutcome>>,
 ) -> Result<LoweredSolvePackage, LowerError> {
     prepared
         .inspect(|system| {
-            lower::lower_solve_problem(system, overrides, primary, profile, arithmetic)
+            lower::lower_solve_problem(system, overrides, primary, profile, arithmetic, dae_mode)
         })
         .map(|(problem, pure_calls, warnings)| LoweredSolvePackage {
             problem,

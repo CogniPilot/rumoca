@@ -320,4 +320,10 @@ public
     (solution,accepted) := solve(packed,rhs,start,column);
     assert(accepted,"Tree matrix factorization failed");
   end solveChecked;
+  annotation(Documentation(info="<html>
+<p>Number the root first with parent zero and assign parents before children.
+<a href=\"modelica://Rumoca.LinearAlgebra.Sparse.TreeLDL.packLower\">packLower</a>
+stores only the diagonal and ancestor entries. Check that omitted entries are zero
+before packing. Elimination proceeds from the leaves toward the root.</p>
+</html>"));
 end TreeLDL;

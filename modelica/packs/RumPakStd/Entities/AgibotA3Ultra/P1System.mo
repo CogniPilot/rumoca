@@ -271,6 +271,11 @@ model P1System "Place the AGIBOT A3 Ultra P1.0 with the imported joint coordinat
       end for;
     end weights;
 
+    annotation(Documentation(info="<html>
+<p>Each of the 64 link rows contains mass in kg, three centre coordinates in metres, a
+scalar-first principal-to-link quaternion and three principal moments in kg·m². A zero parent
+marks the root.</p>
+</html>"));
   end P1;
 
   constant Real p1Ratio[69]=cat(1,ones(6),P1.hinges[:,12]);

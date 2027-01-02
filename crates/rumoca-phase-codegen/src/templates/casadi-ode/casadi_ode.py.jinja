@@ -75,14 +75,14 @@
 {{ indent }}__r{{ op.dst }} = {{ captures }}[{{ op.index }}]
 {%- elif op.kind == "FunctionConditional" %}
 {{ indent }}def __conditional_{{ op.dst }}(__values):
-{{ indent }}	__captures = ca.MX.sym('captures', {{ op.capture_count }})
+{{ indent }}	__captures = ca.vertcat(*__values)
 {{ indent }}	def __fallback(__captures):
 {{ indent }}		__result = [None] * {{ op.result_count }}
 {%- for child in op.fallback.ops %}
 {{ scalar_op(child, y=y, out="__result", indent=indent ~ "\t\t") }}
 {%- endfor %}
 {{ indent }}		return ca.vertcat(*__result)
-{{ indent }}	__dispatch = ca.Function('fallback', [__captures], [__fallback(__captures)])
+{{ indent }}	__dispatch = __fallback(__captures)
 {%- for arm in op.arms|reverse %}
 {{ indent }}	def __branch(__captures):
 {{ indent }}		__result = [None] * {{ op.result_count }}
@@ -96,11 +96,12 @@
 {{ scalar_op(child, y=y, out="__condition", indent=indent ~ "\t\t") }}
 {%- endfor %}
 {{ indent }}		return __condition[0] != 0.0
-{{ indent }}	__branch_function = ca.Function('branch', [__captures], [__branch(__captures)])
-{{ indent }}	__switch = ca.Function.if_else('selected', __branch_function, __dispatch)
-{{ indent }}	__dispatch = ca.Function('dispatch', [__captures], [__switch(__predicate(__captures), __captures)])
+{#- Short-circuit MX switches bind the symbols in both arms and their predicate.
+    In-row regions can read time, state or parameters directly, even without
+    explicit function captures. Only the selected arm may run. #}
+{{ indent }}	__dispatch = ca.if_else(__predicate(__captures), __branch(__captures), __dispatch, True)
 {%- endfor %}
-{{ indent }}	return __dispatch(ca.vertcat(*__values))
+{{ indent }}	return __dispatch
 {{ indent }}__result_{{ op.dst }} = __conditional_{{ op.dst }}([{% for offset in range(op.capture_count) %}__r{{ op.capture_start + offset }}, {% endfor %}])
 {%- for offset in range(op.result_count) %}
 {{ indent }}__r{{ op.dst + offset }} = __result_{{ op.dst }}[{{ offset }}]
@@ -155,22 +156,33 @@ N_P = {{ solve.solve_layout.parameter_count }}
 N_P_COMPILED = {{ solve.solve_layout.compiled_parameter_len }}
 _PAD = N_P_COMPILED - N_P - N_U
 
-STATE_NAMES = [{% for name in solve.state_names() %}{% if loop.index0 < n_y %}'{{ name }}'{% if loop.index0 + 1 < n_y %}, {% endif %}{% endif %}{% endfor %}]
-INPUT_NAMES = [{% for name in input_names %}'{{ name }}'{{ ", " if not loop.last else "" }}{% endfor %}]
+{# A JSON string literal is also a Python string literal; never interpolate names inside quotes. #}
+STATE_NAMES = [{% for name in solve.state_names() %}{% if loop.index0 < n_y %}{{ name | tojson }}{% if loop.index0 + 1 < n_y %}, {% endif %}{% endif %}{% endfor %}]
+INPUT_NAMES = [{% for name in input_names %}{{ name | tojson }}{{ ", " if not loop.last else "" }}{% endfor %}]
 # Static storage is grouped by role by the checked Solve layout.
-PARAM_NAMES = [{% for name in solve_parameter_names[:solve.solve_layout.parameter_count] %}'{{ name if name is not none else "" }}', {% endfor %}]
+PARAM_NAMES = [{% for name in solve_parameter_names[:solve.solve_layout.parameter_count] %}{{ (name if name is not none else "") | tojson }}, {% endfor %}]
 DEFAULT_X = [{% for variable in dae.variables %}{% if variable.role == "state" %}{% for scalar in range(variable.scalar_count) %}{% if variable.attributes.start_values %}{{ variable.attributes.start_values[scalar] }}, {% elif variable.attributes.binding_values %}{{ variable.attributes.binding_values[scalar] }}, {% else %}float("nan"), {% endif %}{% endfor %}{% endif %}{% endfor %}]
 # Default value of every model parameter (compiled P order, first N_P slots).
 # NaN marks a parameter computed from others: complete it with init_params.
 DEFAULT_P = [{% for value in solve_parameter_defaults[:solve.solve_layout.parameter_count] %}{{ value if value is not none else 'float("nan")' }}, {% endfor %}]
 
 
-def _linsolve_component(matrix, rhs, n, component):
-	"""Solve A x = b (A row-major n*n) and return x[component]; symbolic-safe."""
-	A = ca.reshape(ca.vertcat(*matrix), n, n).T
-	b = ca.vertcat(*rhs)
-	return ca.solve(A, b)[component]
+def _solve_finite(value, role):
+	"""Keep the check on the dependency path of the complete dense value."""
+	valid = ca.mmin(ca.fabs(value) < float("inf"))
+	message = "LinearSolve.NonFinite." + role
+	if isinstance(value, ca.MX):
+		return value.attachAssert(valid, message)
+	if not bool(valid):
+		raise RuntimeError(message)
+	return value
 
+
+def _linsolve_component(matrix, rhs, n, component):
+	"""Check both operands and the entire solution before selecting a component."""
+	A = _solve_finite(ca.reshape(ca.vertcat(*matrix), n, n).T, "matrix")
+	b = _solve_finite(ca.vertcat(*rhs), "rhs")
+	return _solve_finite(ca.solve(A, b), "solution")[component]
 
 
 def init_params(p):
@@ -303,7 +315,7 @@ def _build_{{ name }}():
 {%- for op in program.ops %}
 {{ scalar_op(op, y="y", out="result", indent="    ") }}
 {%- endfor %}
-    return ca.Function("{{ name }}", [t, Y, P], [ca.vertcat(*result)])
+    return ca.Function({{ name | tojson }}, [t, Y, P], [ca.vertcat(*result)])
 _{{ name }} = _build_{{ name }}()
 {% endmacro %}
 

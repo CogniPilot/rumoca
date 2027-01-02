@@ -8,6 +8,13 @@ different processor. Rumoca can time small workloads on your machine, fit a
 cost model and use it to rank choices for a Modelica graph. This experimental
 workflow estimates execution time. It cannot bound the worst case.
 
+For a first run, [measure a workload](#measure-once), then
+[estimate a graph’s cost](#price-a-graph-offline) from the saved results.
+Those two steps share the same shell variables. Later sections are
+separate experiments. A fit describes the hardware, software and workloads
+used for calibration. Evaluate its recommendation on a held-out workload
+before changing a deployment.
+
 Choose the measurement that matches your decision.
 
 | `--device` | Decision | What the probe measures |

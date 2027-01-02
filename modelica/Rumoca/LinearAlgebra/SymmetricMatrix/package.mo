@@ -8,13 +8,18 @@ package SymmetricMatrix "Symmetric n x n matrices stored as their packed upper t
     parameter Integer n(min=0) "Matrix dimension";
     Real entries[div(n*(n+1),2)] "Packed upper triangle in row order";
 
-    encapsulated operator function '*'
+    encapsulated operator function '*' "Multiply a packed symmetric matrix by a column vector"
       import Rumoca.LinearAlgebra.SymmetricMatrix;
       input SymmetricMatrix.Packed matrix;
       input Real vector[matrix.n];
       output Real result[matrix.n];
     algorithm
       result := SymmetricMatrix.mulVec(matrix.entries,vector);
+      annotation(Documentation(info="<html>
+<p>Supply a vector of length <code>matrix.n</code>. The packed entries run across each
+row of the upper triangle. For dimension 2, entries {2,1,3} represent rows {2,1} and
+{1,3}. Multiplication by {1,2} gives {4,7}.</p>
+</html>"));
     end '*';
   end Packed;
 

@@ -411,4 +411,9 @@ package EarthOptics "Spectral response and visibility of celestial, surface and 
     blue = lampB + (1 - coverage)*b;
     alpha = coverage + (1 - coverage)*a;
   end Glow;
+  annotation(Documentation(info="<html>
+<p><code>Exposure</code> enables the stellar catalog when the vertical solar direction
+component falls below 0.095. The scintillation phase repeats after 120 s. Vary optical range
+separately to inspect haze.</p>
+</html>"));
 end EarthOptics;

@@ -20,6 +20,9 @@
 //! bounds, or a spread that says the runner changed speed mid-shard) is
 //! inconclusive, never an absolute judgement.
 
+#[cfg(test)]
+mod reference_tests;
+
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -427,9 +430,6 @@ pub fn frame_baseline<'a>(promoted: Option<&'a Value>, own: &'a Value) -> &'a Va
         _ => own,
     }
 }
-
-#[cfg(test)]
-mod reference_tests;
 
 #[cfg(test)]
 mod tests {

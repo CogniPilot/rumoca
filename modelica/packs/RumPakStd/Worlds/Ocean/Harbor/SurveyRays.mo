@@ -17,4 +17,13 @@ package SurveyRays "Ray tests for the surveyed harbor geometry"
     hit:=if entry>=.08 then entry else exitDistance;
     distance:=if exitDistance>=entry and hit>=.08 then min(limit,hit) else limit;
   end plateRange;
+  annotation(Documentation(info="<html>
+<p><a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.SurveyRays.intersectsBounds\">intersectsBounds</a>
+checks whether a ray can reach a region of the survey. Use
+<a href=\"modelica://RumPakStd.Worlds.Ocean.Harbor.SurveyRays.plateRange\">plateRange</a>
+for an oriented box. Supply a unit direction, a world-to-box rotation and half extents
+in metres.</p>
+<p>If the entry lies closer than 0.08 m, the calculation considers the exit instead. The
+result is capped at the supplied range limit, which is also returned for a miss.</p>
+</html>"));
 end SurveyRays;

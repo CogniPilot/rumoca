@@ -1,6 +1,8 @@
 mod affine_elimination;
 mod assignment_decomposition;
 mod chart_transfer;
+mod checked_model;
+pub use checked_model::{ValidatedSolveModel, validate_runtime_value_correlations};
 mod clock_partition;
 mod continuous_source;
 mod event_schedule;
@@ -35,36 +37,10 @@ pub use jacobian_outputs::*;
 pub use matrix_output::{SolveMatrixOutput, SolveMatrixWrite};
 pub use seeded_clock_intermediates::SeededClockLiteral;
 pub use variable_storage::{
-    SolveLayout, SolveVariableDeclaration, SolveVariableDeclarationError, SolveVariableStorageRole,
-    SolveVariableStorageRun, SolveVariableTimeDomain, SolveVariableValueKind,
+    RealParameterSlotInventory, SolveLayout, SolveVariableDeclaration,
+    SolveVariableDeclarationError, SolveVariableStorageRole, SolveVariableStorageRun,
+    SolveVariableTimeDomain, SolveVariableValueKind,
 };
-
-/// An owned model that has passed the complete Solve contract.
-pub struct ValidatedSolveModel(SolveModel);
-
-impl ValidatedSolveModel {
-    pub fn new(model: SolveModel) -> Result<Self, SolveProblemShapeContractError> {
-        model.validate()?;
-        Ok(Self(model))
-    }
-
-    pub fn model(&self) -> &SolveModel {
-        &self.0
-    }
-
-    /// Replace one initial value without changing storage shape or program references.
-    pub fn set_initial_value(
-        &mut self,
-        index: usize,
-        value: f64,
-    ) -> Result<(), SolveInitialValuesError> {
-        self.0.initial_y.set(index, value)
-    }
-
-    pub fn into_model(self) -> SolveModel {
-        self.0
-    }
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct ContinuousSolveSystem {
@@ -560,6 +536,7 @@ pub struct JacobianStructure {
     fused_residual_evaluation: Option<Box<FusedResidualSelection>>,
     split_residual_evaluation: Option<Box<SplitResidualSelection>>,
     jacobian_application: Option<Box<ProjectionJacobianApplication>>,
+    directional_coverage: Option<jacobian_outputs::DirectionalCoverage>,
     affine_elimination: Option<Box<AffineEliminationLayout>>,
     linearization_repeatable: bool,
     /// The immutable pattern's rows per column, derived only when a consumer
@@ -585,6 +562,7 @@ impl JacobianStructure {
             fused_residual_evaluation: None,
             split_residual_evaluation: None,
             jacobian_application: None,
+            directional_coverage: None,
             affine_elimination: None,
             linearization_repeatable: false,
         }
@@ -914,7 +892,7 @@ pub struct ContinuousSolveArtifacts {
     /// Constructor-derived metadata; canonical Solve replay reconstructs it.
     pub structural: ContinuousStructuralArtifacts,
     pub mass_matrix: MassMatrix,
-    pub implicit_jacobian_v: ComputeBlock,
+    pub implicit_jacobian_v: std::sync::Arc<ComputeBlock>,
     /// Per-row forward-mode AD JVP of the *scalarized* `implicit_rhs`, row-aligned
     /// with successful `to_scalar_program_block(implicit_rhs)` output (and hence
     /// with the algebraic refresh plan's `row_idx`). Used by the state-only path
@@ -925,7 +903,7 @@ pub struct ContinuousSolveArtifacts {
     pub implicit_jacobian_v_scalar: ScalarProgramBlock,
     /// Forward-mode state Jacobian-vector product for
     /// [`ContinuousSolveSystem::manifold_residual`].
-    pub manifold_jacobian_v: ComputeBlock,
+    pub manifold_jacobian_v: std::sync::Arc<ComputeBlock>,
     /// Full state-derivative JVP over solver Y followed by parameters.
     pub compact_full_jacobian_v: Option<std::sync::Arc<ComputeBlock>>,
     /// Scalar-only derivative JVP, used when there is no compact owner.
@@ -936,7 +914,7 @@ pub struct ContinuousSolveArtifacts {
 pub struct InitializationSolveArtifacts {
     /// Constructor-derived metadata; canonical Solve replay reconstructs it.
     pub structural: InitializationStructuralArtifacts,
-    pub residual_jacobian_v: ComputeBlock,
+    pub residual_jacobian_v: std::sync::Arc<ComputeBlock>,
     /// Forward-mode JVP of the initialization update rows over
     /// `[solver-y | parameter]` seeds, row-aligned with `update_rhs`. It carries
     /// a seed through the bindings of the settled initialization view; `None`

@@ -533,6 +533,11 @@ impl SolveRuntime {
         &self.model
     }
 
+    /// Immutable source handle for issuing reusable, root-bound sensitivity proofs.
+    pub fn sensitivity_source(&self) -> solve::SolveExecutionSource {
+        self.model.execution_source()
+    }
+
     /// The input event reach of the model this runtime executes, derived once
     /// from its checked refresh owners
     /// (`rumoca_eval_solve::refresh_plan::derive_input_event_reach`).
@@ -580,6 +585,20 @@ impl SolveRuntime {
         Self::new_with_execution_backend(model, None)
     }
 
+    /// Prepare the exact immutable standalone source used by a phase-issued
+    /// trajectory admission. A second copy would sever its root identity.
+    #[cfg(feature = "trajectory-sensitivity")]
+    pub fn new_from_sensitivity_source(
+        source: solve::SolveExecutionSource,
+    ) -> Result<Self, EvalSolveError> {
+        Self::construct(
+            SolveRuntimeModel::from_execution_source(source),
+            None,
+            ModelStateJacobianRequest::FiniteAssembly,
+            None,
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn new_fixture(model: &solve::SolveModel) -> Result<Self, EvalSolveError> {
         let mut model = model.clone();
@@ -604,7 +623,7 @@ impl SolveRuntime {
         execution_backend: Option<Rc<dyn SolveExecutionBackend>>,
     ) -> Result<Self, EvalSolveError> {
         Self::construct(
-            SolveRuntimeModel::copied(model),
+            SolveRuntimeModel::copied(model)?,
             execution_backend,
             ModelStateJacobianRequest::FiniteAssembly,
             None,
@@ -624,7 +643,7 @@ impl SolveRuntime {
     /// carries the same ones (see [`chart_sharing`]).
     pub(crate) fn new_alternate(&self, model: &solve::SolveModel) -> Result<Self, EvalSolveError> {
         Self::construct(
-            SolveRuntimeModel::copied(model),
+            SolveRuntimeModel::copied(model)?,
             self.scalar_evaluation()?.scalar.execution_backend.clone(),
             self.model_state_jacobian_request(),
             Some(self),

@@ -71,5 +71,10 @@ equation
         abs(MathUtilities.wrapAngle(smoothHeading - goalHeading)) < 2.0e-8,
       "Dubins-polynomial gallery path failed its terminal boundary condition");
   end when;
-  annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025));
+  annotation(experiment(StartTime=0.0, StopTime=1.0, Interval=0.0025),
+    Documentation(info="<html>
+<p>Plot the nominal and smooth coordinate pairs together. Compare curvature near each change
+of <code>nominalSegmentIndex</code>. The default start and end curvatures are zero. The
+continuity residual measures agreement where the polynomial pieces meet.</p>
+</html>"));
 end DubinsPolynomialSample;

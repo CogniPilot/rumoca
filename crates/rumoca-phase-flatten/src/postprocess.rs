@@ -8,8 +8,6 @@
 
 mod constant_expansion;
 mod constant_lookup;
-#[cfg(test)]
-pub(crate) use constant_lookup::resolve_constant_field_access;
 mod constant_substituter;
 mod constructor_calls;
 mod field_access;
@@ -26,6 +24,8 @@ mod record_alias_postprocess_tests;
 #[cfg(test)]
 mod substitute_constant_tests;
 mod when_discrete_reads;
+#[cfg(test)]
+pub(crate) use constant_lookup::resolve_constant_field_access;
 
 use super::*;
 

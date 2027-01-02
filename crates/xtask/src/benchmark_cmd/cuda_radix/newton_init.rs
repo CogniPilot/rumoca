@@ -8,6 +8,8 @@ mod frozen;
 mod mass_topology;
 mod rollout_batch;
 mod solver;
+#[cfg(test)]
+mod tests;
 
 use super::{
     Args, CallPrecision, checked, compile_model, create_build, machine_code, mjlab_policy, nvcc,
@@ -1271,6 +1273,3 @@ fn write_field(
     fs::write(target.join(format!("{name}.bin")), payload)?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

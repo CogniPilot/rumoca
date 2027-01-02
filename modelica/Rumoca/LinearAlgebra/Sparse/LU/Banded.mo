@@ -218,4 +218,10 @@ package Banded "Partial pivoting in compact storage for narrow CSC patterns"
     end for;
     annotation(Inline=true);
   end solve;
+  annotation(Documentation(info="<html>
+<p>Use this storage for a narrow band in compressed-column form.
+<a href=\"modelica://Rumoca.LinearAlgebra.Sparse.LU.Banded.layout\">layout</a> maps
+entries to slots after permutation. Use the general solve when rows have been
+exchanged. The tridiagonal shortcut assumes natural ordering and no exchanges.</p>
+</html>"));
 end Banded;

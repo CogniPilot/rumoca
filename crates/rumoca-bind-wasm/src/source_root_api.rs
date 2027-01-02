@@ -120,14 +120,6 @@ fn load_text_sources_in_session_with_cache_root(
     }
 
     let parsed_count = definitions.len();
-    if parsed_count == 0 && skipped_files.is_empty() {
-        return Ok(SourceLoadSummary {
-            parsed_count,
-            inserted_count: 0,
-            error_count: 0,
-            skipped_files,
-        });
-    }
     let inserted_count =
         session.replace_in_memory_source_set(source_set_id, kind, definitions, Some("input.mo"));
     if cache_root.is_some() {
@@ -171,6 +163,11 @@ pub(crate) fn load_source_root_sources_in_session(
     session: &mut Session,
     source_roots_json: &str,
 ) -> Result<SourceLoadSummary, WasmError> {
+    // The empty string denotes no caller-owned root update; an explicit JSON
+    // object, even {}, replaces the caller-owned root set.
+    if source_roots_json.trim().is_empty() {
+        return Ok(SourceLoadSummary::default());
+    }
     load_text_sources_in_session(
         session,
         WASM_BUNDLED_SOURCE_ROOT_SET_ID,

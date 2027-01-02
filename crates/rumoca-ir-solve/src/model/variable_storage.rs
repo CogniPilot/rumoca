@@ -213,6 +213,30 @@ impl SolveVariableStorageRun {
     }
 }
 
+/// One compact typed storage index for identifying Real model parameters,
+/// shared by trajectory admission and steady parameter-Jacobian reporting.
+pub struct RealParameterSlotInventory<'layout> {
+    layout: &'layout SolveLayout,
+    index: crate::storage_run_index::StorageRunIndex,
+}
+
+impl RealParameterSlotInventory<'_> {
+    pub fn contains(&self, slot: ScalarSlot) -> bool {
+        if !matches!(slot, ScalarSlot::P { .. }) {
+            return false;
+        }
+        self.index
+            .owner(slot)
+            .ok()
+            .flatten()
+            .is_some_and(|variable| {
+                let run = self.layout.variable_storage_runs[variable];
+                run.role == SolveVariableStorageRole::Parameter
+                    && run.value_kind == SolveVariableValueKind::Real
+            })
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SolveLayout {
@@ -250,6 +274,16 @@ pub struct SolveLayout {
 }
 
 impl SolveLayout {
+    pub fn real_parameter_slots(&self) -> RealParameterSlotInventory<'_> {
+        RealParameterSlotInventory {
+            layout: self,
+            index: crate::storage_run_index::StorageRunIndex::new(
+                &self.variable_storage_runs,
+                |_| true,
+            ),
+        }
+    }
+
     pub fn variable_scalar_slot(&self, variable: usize, scalar: usize) -> Option<ScalarSlot> {
         let run = self.variable_storage_runs.get(variable)?;
         if scalar >= run.scalar_count {

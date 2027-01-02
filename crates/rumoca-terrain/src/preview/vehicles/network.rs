@@ -6,6 +6,7 @@ use crate::rules::{
 };
 use std::sync::OnceLock;
 
+// SPEC_0021: Exception - only compiler-generated Rust is included; template complexity is governed at its emitter.
 #[allow(
     dead_code,
     unexpected_cfgs,
@@ -17,6 +18,7 @@ use std::sync::OnceLock;
 mod unit {
     include!(concat!(env!("OUT_DIR"), "/vehicle_net.rs"));
 }
+// SPEC_0021: Exception - only compiler-generated Rust is included; template complexity is governed at its emitter.
 #[allow(
     dead_code,
     unexpected_cfgs,

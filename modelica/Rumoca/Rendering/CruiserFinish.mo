@@ -196,4 +196,9 @@ package CruiserFinish "Reflections, flooded compartments and exposed laminate on
     blue=.49*gain;
     opacity=a*(1-sheen)+.85*sheen;
   end CruiserSheen;
+  annotation(Documentation(info="<html>
+<p><code>CruiserSky</code> takes a reflected direction in east, north and up axes. A ray
+pointing east lands halfway across the sky texture. The selected level of detail differs for
+glass and painted surfaces.</p>
+</html>"));
 end CruiserFinish;

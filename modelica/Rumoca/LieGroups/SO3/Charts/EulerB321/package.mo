@@ -52,4 +52,10 @@ package EulerB321
     // which sets roll to zero, once |sin(pitch)| > 0.9999, so the pitch bound is asin(0.9999) (cond(J) about 71).
     valid := abs(delta[2]) < asin(0.9999) and abs(delta[1]) < 2.0 * asin(1.0) and abs(delta[3]) < 2.0 * asin(1.0);
   end inDomain;
+  annotation(Documentation(info="<html>
+<p>Here the coordinates are {roll,pitch,yaw} in radians so their first-order changes
+match x, y and z rotation increments at the origin. Reverse the order when comparing
+with <a href=\"modelica://Rumoca.LieGroups.SO3.EulerB321\">EulerB321</a>. The domain
+check leaves a margin around pitch singularities.</p>
+</html>"));
 end EulerB321;

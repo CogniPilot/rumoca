@@ -204,4 +204,9 @@ package CoastWash "The shallow sheet left on a surveyed beach and foam on the ne
     blue=.96*light;
     alpha=(1-under)*froth*foam.fraction*(1-edge.fraction);
   end RockPixel;
+  annotation(Documentation(info="<html>
+<p><code>Daylight</code> multiplies the solar contribution by <code>1 - 0.48*storm</code>. Use
+the same storm value for wet sand, foam and spray when comparing brightness across a breaking
+wave.</p>
+</html>"));
 end CoastWash;

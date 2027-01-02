@@ -14,6 +14,11 @@ package PPO "Proximal policy optimization for continuous actions"
     output Integer count;
   algorithm
     count := hiddenCount*(observationCount+1)+(actionCount+1)*(hiddenCount+1);
+    annotation(Documentation(info="<html>
+<p>Count the bias in each hidden unit and in each output, including the scalar value estimate.
+For two observations, one action and four hidden units, the checkpoint contains <code>4*3 +
+2*5 = 22</code> parameters.</p>
+</html>"));
   end parameterSize;
 
   function advantages "Compute rollout advantages and value targets for one environment"
@@ -41,6 +46,11 @@ package PPO "Proximal policy optimization for continuous actions"
       targetValue[i] := nextAdvantage + value[i];
       nextValue := value[i];
     end for;
+    annotation(Documentation(info="<html>
+<p>Pass one row of rewards, values and terminal flags in time order. A terminal flag stops
+both the bootstrap and the backward advantage recurrence. A terminal reward of 3 with current
+value 1 gives advantage 2 and value target 3 regardless of <code>finalValue</code>.</p>
+</html>"));
   end advantages;
 
   function sampleLoss "Clipped actor and critic objective for one transition"
@@ -62,6 +72,11 @@ package PPO "Proximal policy optimization for continuous actions"
     (,,actorLoss,valueLoss) := clippedLossTerms(logProbability-oldLogProbability,
       advantage,value,oldValue,targetValue,clip);
     loss := actorLoss + valueWeight*valueLoss - entropyWeight*entropy;
+    annotation(Documentation(info="<html>
+<p>Pass current and rollout log densities for the same action. The loss adds the weighted
+squared value error to the clipped actor loss and subtracts the entropy bonus. Lower values
+are preferred for this objective.</p>
+</html>"));
   end sampleLoss;
 
   function clippedLossTerms "Evaluate the shared terms of the clipped actor and value losses"
@@ -89,6 +104,11 @@ package PPO "Proximal policy optimization for continuous actions"
     valueUnclipped := unclippedError >= clippedError;
     actorLoss := max(-advantage*ratio,-advantage*clippedRatio);
     valueLoss := max(unclippedError,clippedError);
+    annotation(Documentation(info="<html>
+<p>Pass the new log density minus the old one. The returned ratio is the exponential before
+clipping. The actor uses the larger of the two negative surrogates and the critic uses the
+larger squared error, selecting the ordinary error on a tie.</p>
+</html>"));
   end clippedLossTerms;
 
   function adam "Update one parameter vector and its biased first and second moments"
@@ -118,6 +138,11 @@ package PPO "Proximal policy optimization for continuous actions"
       nextFirstMoment[i] := updated[2];
       nextSecondMoment[i] := updated[3];
     end for;
+    annotation(Documentation(info="<html>
+<p>Initialize both moment vectors to zero and start the update counter at 1. Supply the
+gradient after any norm clipping. Retain all three result vectors and increment the counter
+for the next update.</p>
+</html>"));
   end adam;
 
   function sampleAction "Draw from the fixed-variance Gaussian policy"
@@ -136,6 +161,11 @@ package PPO "Proximal policy optimization for continuous actions"
       (nextSeed,angular) := uniform(intermediate);
       action[i] := mean[i]+exploration*sqrt(-2*log(radial))*cos(2*Modelica.Constants.pi*angular);
     end for;
+    annotation(Documentation(info="<html>
+<p>Each coordinate adds Gaussian noise with standard deviation 0.25 to its mean. Keep the
+original draw for the rollout log density, even if the environment later limits the action.
+Use <code>nextSeed</code> for the next draw.</p>
+</html>"));
   end sampleAction;
 
   function initialize "Seed the two affine layers with fan-in-scaled weights"
@@ -157,6 +187,11 @@ package PPO "Proximal policy optimization for continuous actions"
       (nextSeed,u) := uniform(nextSeed);
       weights[i] := (2*u-1)*(if i <= firstLayerSize then firstScale else secondScale);
     end for;
+    annotation(Documentation(info="<html>
+<p>Choose the observation count, action count and hidden width together. Keep these dimensions
+with the flat weight vector for evaluation. Continue sampling with the returned seed to avoid
+repeating initialization draws.</p>
+</html>"));
   end initialize;
 
   function policy "Shared hidden layer with Gaussian means and a scalar value head"
@@ -180,6 +215,11 @@ package PPO "Proximal policy optimization for continuous actions"
         for i in 1:outputCount});
     mean := policyScale*tanh(outputValues[1:actionCount]);
     value := outputValues[outputCount];
+    annotation(Documentation(info="<html>
+<p>Supply one observation and the flat checkpoint from <code>initialize</code> or
+<code>train</code>. The hidden layer uses tanh. Action means are bounded by ±0.8 and the last
+output is a scalar value estimate. Sampling adds noise separately.</p>
+</html>"));
   end policy;
 
   partial package FrozenPolicy "Inference interface for trained PPO weights"
@@ -196,6 +236,11 @@ package PPO "Proximal policy optimization for continuous actions"
       Real hidden[hiddenCount];
     algorithm
       (action,value,hidden) := policy(weights,observation,actionCount,hiddenCount);
+      annotation(Documentation(info="<html>
+<p>Use the checkpoint dimensions when constructing the observation. The returned action is the
+policy mean, so repeated calls with the same observation and weights require no random
+state.</p>
+</html>"));
     end evaluate;
 
     annotation(Documentation(info="<html>
@@ -213,6 +258,11 @@ observation. Use the same observation layout and action units as in training.</p
   algorithm
     logDensity := -0.5*sum(((action-mean)/exploration).^2)
       -0.5*size(action,1)*log(2*Modelica.Constants.pi*exploration^2);
+    annotation(Documentation(info="<html>
+<p>Use the action before any environment clipping. The function sums the log densities across
+coordinates using a common standard deviation of 0.25. Subtract the rollout log density before
+exponentiating to obtain the PPO ratio.</p>
+</html>"));
   end logProbability;
 
   function samplePartials "Backpropagate the PPO loss to the two affine layer outputs"
@@ -257,6 +307,11 @@ observation. Use the same observation layout and action units as in training.</p
     hiddenFeatures := cat(1,hidden,{1.0});
     hiddenSlope := {sum(headSlope[i]*weights[firstLayerSize+(i-1)*(hiddenCount+1)+j]
       for i in 1:outputCount)*(1-hidden[j]^2) for j in 1:hiddenCount};
+    annotation(Documentation(info="<html>
+<p>The returned hidden features include a final bias entry of one. The hidden slopes exclude
+this constant, while the head slopes include one entry per action and one for the critic. The
+loss sums actor and value terms with equal weight.</p>
+</html>"));
   end samplePartials;
 
   function sampleGradient "Reference reverse derivative for an individual transition"
@@ -291,6 +346,11 @@ observation. Use the same observation layout and action units as in training.</p
       gradient[firstLayerSize+(i-1)*(hiddenCount+1)+1:firstLayerSize+i*(hiddenCount+1)] :=
         headSlope[i]*hiddenFeatures;
     end for;
+    annotation(Documentation(info="<html>
+<p>Supply the stored rollout log density and value alongside the sampled action. The gradient
+follows the same flat layout as the input weights. For a numerical comparison, perturb a
+single weight away from a clipping boundary while keeping the rollout data fixed.</p>
+</html>"));
   end sampleGradient;
 
   function train "Collect rollouts and update the native actor and critic"
@@ -432,6 +492,12 @@ observation. Use the same observation layout and action units as in training.</p
     headWeightChange := {sqrt(sum((weights[firstLayerSize+1:actorEnd]
       -initialWeights[firstLayerSize+1:actorEnd]).^2)),
       sqrt(sum((weights[actorEnd+1:parameterCount]-initialWeights[actorEnd+1:parameterCount]).^2))};
+    annotation(Documentation(info="<html>
+<p>Provide reset and transition functions plus the environment dimensions. Each update
+collects <code>worlds*rolloutSteps</code> transitions before the optimizer passes. Check
+<code>stepFailures</code> before interpreting mean reward. <code>completedTransitions</code>
+includes calls that reported failure.</p>
+</html>"));
   end train;
 
   partial model Trainer "Train a Gaussian actor and a value network on a Modelica environment"

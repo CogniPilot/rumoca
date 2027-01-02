@@ -74,5 +74,20 @@ package Layout "Local east, north and up in metres, with the first riser at east
         height := max(height,2*dimensions[5*i-2]);
       end if;
     end for;
+    annotation(Documentation(info="<html>
+<p>Pack each axis-aligned solid as five values in metres, giving centre east, north and
+height, then the east and north half extents. The calculation assumes the base is at
+zero and takes twice the centre height as the top.</p>
+<p>Where footprints overlap the highest top wins. Points outside every footprint return
+zero.</p>
+</html>"));
   end elevation;
+  annotation(Documentation(info="<html>
+<p>In local east, north, up coordinates the first riser starts at east zero. The
+reference carton measures 0.40 by 0.48 by 0.36 m and has mass 10 kg. Its pickup point
+is on the landing. The destination is on the floor.</p>
+<p><a href=\"modelica://RumPakStd.Worlds.MovingCompany.Layout.blocks\">blocks</a> builds
+stair solids and quarter-turn landings. A positive side selects left turns and a
+negative side selects right turns.</p>
+</html>"));
 end Layout;

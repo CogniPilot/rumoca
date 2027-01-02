@@ -54,13 +54,15 @@ fn spanned_block(rows: Vec<Vec<solve::LinearOp>>, name: &'static str) -> solve::
 }
 
 fn mirror_scalar_implicit_jvp(model: &mut solve::SolveModel) {
-    model.artifacts.continuous.implicit_jacobian_v = solve::ComputeBlock::from_scalar_program_block(
-        model
-            .artifacts
-            .continuous
-            .implicit_jacobian_v_scalar
-            .clone(),
-    );
+    model.artifacts.continuous.implicit_jacobian_v =
+        solve::ComputeBlock::from_scalar_program_block(
+            model
+                .artifacts
+                .continuous
+                .implicit_jacobian_v_scalar
+                .clone(),
+        )
+        .into();
 }
 
 /// A fixture's explicitly declared affine derivative; this does not inspect

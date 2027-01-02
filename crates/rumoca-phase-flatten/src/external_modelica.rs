@@ -1,12 +1,13 @@
 //! Compiler-owned Modelica implementations of foreign declarations (FLAT-C09).
 
+mod initialization;
+
 use rumoca_core::{
     BuiltinFunction, ComponentRefPart, ComponentReference, DefId, Expression, Function,
     FunctionParam, Literal, OpBinary, Statement, Subscript,
 };
 use rumoca_ir_ast as ast;
 
-mod initialization;
 pub(crate) use initialization::bind_initialization_inputs;
 
 /// The source closure needed during resolution. Substitution still requires

@@ -3,6 +3,48 @@
 //! This module provides the Session type that manages compilation state
 //! across different frontends (CLI, LSP, WASM).
 
+mod class_body;
+mod class_body_semantics;
+mod class_interface;
+mod compile_phase_timing;
+mod compile_support;
+mod compile_warnings;
+mod compiled_source_root;
+mod component_provenance;
+mod config;
+mod declaration_index;
+mod dependency_fingerprint;
+mod diagnostic_adapters;
+mod file_outline;
+mod file_summary;
+mod lru_cache;
+mod model_diagnostics;
+mod model_failure_diagnostic;
+mod namespace_completion;
+mod package_def_map;
+mod parsed_source_document;
+mod phase_run;
+mod reachability;
+pub(crate) mod recompute_log;
+mod semantic_summary_cache;
+mod session_impl;
+mod session_impl_caches;
+mod session_impl_diagnostics;
+mod session_impl_inputs;
+mod session_impl_model_queries;
+mod session_impl_queries;
+mod session_impl_query_indexes;
+mod session_impl_source_root_loads;
+mod session_impl_source_roots;
+mod session_impl_symbols;
+mod session_impl_workspace_symbol_queries;
+mod session_snapshot;
+mod strict_compile_diagnostics;
+mod strict_compile_report;
+mod structural_overrides;
+#[cfg(test)]
+pub(crate) mod tests;
+
 use anyhow::Result;
 use indexmap::{IndexMap, IndexSet};
 use rayon::prelude::*;
@@ -34,17 +76,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-mod compile_warnings;
-mod lru_cache;
-mod parsed_source_document;
-mod session_impl;
-mod session_impl_query_indexes;
 use compile_warnings::{StrictCompileWarnings, SynthesizedInners};
 use lru_cache::{LruMap, SessionLruCache};
 pub use parsed_source_document::{ParsedSourceDocument, ParsedSourceRootLoad};
-
-#[cfg(test)]
-pub(crate) mod tests;
 
 use crate::experiment::{ExperimentSettings, experiment_settings_for_model};
 use crate::instrumentation::{
@@ -74,51 +108,15 @@ use crate::source_root_cache::{
     SourceRootCacheStatus, parse_source_root_with_cache_in, resolve_source_root_cache_dir,
 };
 
-mod dependency_fingerprint;
-use dependency_fingerprint::{
-    CachedCompileResult, CompileCacheEntry, DependencyFingerprintCache, Fingerprint,
-};
-mod declaration_index;
-use declaration_index::DeclarationIndex;
-use declaration_index::ItemKey;
-mod class_body;
 use class_body::FileClassBodyIndex;
-mod file_summary;
-use file_summary::FileSummary;
-mod file_outline;
-use file_outline::FileOutline;
-mod semantic_summary_cache;
-use semantic_summary_cache::{
-    SourceRootSemanticSummary, read_source_root_semantic_summary,
-    resolve_semantic_summary_cache_dir_from_root, write_source_root_semantic_summary,
-};
-mod class_body_semantics;
 use class_body_semantics::FileClassBodySemantics;
-mod package_def_map;
-use package_def_map::PackageDefMap;
-mod class_interface;
 use class_interface::ClassInterface;
 use class_interface::FileClassInterfaceIndex;
-mod config;
-pub use config::SessionConfig;
-mod structural_overrides;
-pub use structural_overrides::StructuralOverride;
-use structural_overrides::StructuralOverrideSource;
-mod namespace_completion;
-use namespace_completion::NamespaceCompletionCache;
-mod compile_phase_timing;
 pub use compile_phase_timing::{
     CompilePhaseEvent, CompilePhaseObserverGuard, CompilePhaseTimingSnapshot,
     CompilePhaseTimingStat, compile_phase_timing_stats, install_compile_phase_observer,
     reset_compile_phase_timing_stats,
 };
-mod phase_run;
-use phase_run::{PhaseInstruments, run_model_phase, run_phase};
-pub(crate) mod recompute_log;
-use recompute_log::{RecomputePhase, RecomputeUnit, in_current_capture};
-mod component_provenance;
-pub use component_provenance::{ComponentClasses, component_provenance};
-mod compile_support;
 use compile_support::{
     CompilePolicies, PolicyWarnings, compile_model_dae_internal,
     compile_model_dae_internal_with_warnings, compile_model_internal,
@@ -128,20 +126,32 @@ use compile_support::{
     instantiate_phase, is_simulatable_class_type, missing_inner_label, split_cached_target_results,
     todae_phase, typecheck_phase,
 };
-mod compiled_source_root;
 pub use compiled_source_root::CompiledSourceRoot;
-mod diagnostic_adapters;
+pub use component_provenance::{ComponentClasses, component_provenance};
+pub use config::SessionConfig;
+use declaration_index::DeclarationIndex;
+use declaration_index::ItemKey;
+use dependency_fingerprint::{
+    CachedCompileResult, CompileCacheEntry, DependencyFingerprintCache, Fingerprint,
+};
 use diagnostic_adapters::{diagnostic_message_with_primary_location, merge_error_to_common};
-mod model_diagnostics;
+use file_outline::FileOutline;
+use file_summary::FileSummary;
 use model_diagnostics::{
     global_resolution_failure_diagnostics, merge_model_diagnostics, model_diagnostics_for_tree,
 };
-mod reachability;
+pub use model_failure_diagnostic::{FailureAnchor, ModelFailureDiagnostic};
+use namespace_completion::NamespaceCompletionCache;
+use package_def_map::PackageDefMap;
+use phase_run::{PhaseInstruments, run_model_phase, run_phase};
 use reachability::{ReachabilityPlanner, ReachableModelClosure, RootRefusal, requested_root};
 pub(crate) use reachability::{RootKind, root_kind};
-mod model_failure_diagnostic;
-pub use model_failure_diagnostic::{FailureAnchor, ModelFailureDiagnostic};
-mod strict_compile_diagnostics;
+use recompute_log::{RecomputePhase, RecomputeUnit, in_current_capture};
+use semantic_summary_cache::{
+    SourceRootSemanticSummary, read_source_root_semantic_summary,
+    resolve_semantic_summary_cache_dir_from_root, write_source_root_semantic_summary,
+};
+pub use session_snapshot::WorkspaceSymbolSnapshotTiming;
 pub use strict_compile_diagnostics::StrictCompileFailure;
 use strict_compile_diagnostics::{
     admit_root, class_name_span, class_primary_span, collect_parse_error_diagnostics,
@@ -149,19 +159,9 @@ use strict_compile_diagnostics::{
     default_tree_span, document_parse_diagnostics, phase_result_to_failures,
     requested_missing_result_message, same_path, with_parse_causes,
 };
-mod strict_compile_report;
 pub use strict_compile_report::{StrictCompilation, StrictCompileReport};
-mod session_impl_caches;
-mod session_impl_diagnostics;
-mod session_impl_inputs;
-mod session_impl_model_queries;
-mod session_impl_queries;
-mod session_impl_source_root_loads;
-mod session_impl_source_roots;
-mod session_impl_symbols;
-mod session_impl_workspace_symbol_queries;
-mod session_snapshot;
-pub use session_snapshot::WorkspaceSymbolSnapshotTiming;
+pub use structural_overrides::StructuralOverride;
+use structural_overrides::StructuralOverrideSource;
 
 const MAX_SESSION_COMPILE_CACHE_ENTRIES: usize = 256;
 const MAX_SESSION_SEMANTIC_NAVIGATION_CACHE_ENTRIES: usize = 64;

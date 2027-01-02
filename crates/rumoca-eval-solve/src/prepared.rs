@@ -1094,6 +1094,9 @@ impl PreparedComputeBlock {
         block: &ComputeBlock,
         label: &'static str,
     ) -> Result<Self, EvalSolveError> {
+        block
+            .validate_shape_contract(label)
+            .map_err(EvalSolveError::from)?;
         let declared_len = block.len().map_err(EvalSolveError::from)?;
         let mut requirements = RowInputRequirements::default();
         let mut output_cursor = 0usize;

@@ -64,4 +64,11 @@ algorithm
       end if;
     end if;
   end for;
+  annotation(Documentation(info="<html>
+<p>Each scene row produces a horizontal pixel coordinate, vertical pixel coordinate and
+optical depth in metres. Add measurement errors in those same units. Check the corresponding
+Boolean before reading a row. A masked row contains zeros. See
+<a href=\"modelica://Rumoca.SLAM.Simulation.LandmarkCamera\">LandmarkCamera</a> for clocked
+sampling.</p>
+</html>"));
 end observeLandmarks;

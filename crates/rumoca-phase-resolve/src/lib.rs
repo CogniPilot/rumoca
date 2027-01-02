@@ -31,6 +31,8 @@ mod lookup;
 mod path_utils;
 mod registration;
 pub mod semantic_checks;
+#[cfg(test)]
+mod tests;
 mod traversal_adapter;
 pub mod validation;
 
@@ -577,7 +579,7 @@ impl Resolver {
         // stop adding inheritance edges. Intermediate rounds are diagnostic-
         // free; only the final, stable round reports unsupported names.
         loop {
-            self.resolve_imports_all(&tree.definitions, false);
+            self.resolve_imports_all(&mut tree.definitions, false);
             let edge_count = self.inheritance_edges.len();
             self.resolve_extends_all(&mut tree.definitions, false);
             self.populate_inherited_scope_members(&tree.definitions);
@@ -585,7 +587,7 @@ impl Resolver {
                 break;
             }
         }
-        self.resolve_imports_all(&tree.definitions, true);
+        self.resolve_imports_all(&mut tree.definitions, true);
         self.resolve_extends_all(&mut tree.definitions, true);
         let extends_ms = maybe_elapsed_ms(extends_start);
 
@@ -653,15 +655,12 @@ impl Default for Resolver {
     }
 }
 
-/// Resolve names in a ParsedTree.
+/// Resolve names in a [`ParsedTree`](rumoca_ir_ast::ParsedTree).
 ///
-/// This is the main entry point for name resolution.
-/// Takes a `ParsedTree` and returns a `ResolvedTree` with all DefIds
-/// and ScopeIds populated.
-///
-/// Note: The resolve phase performs partial resolution for type paths (MLS §7.3)
-/// but unresolved symbol references are treated as hard errors. Component
-/// references and function calls must resolve their leading name in scope.
+/// A successful [`ResolvedTree`] can still contain partially resolved type
+/// paths (MLS §7.3). Component references and function calls must resolve
+/// their leading name in scope. Use [`resolve_with_diagnostics`] to retain
+/// advisory diagnostics on success.
 pub fn resolve(parsed: ParsedTree) -> Result<ResolvedTree, Diagnostics> {
     resolve_with_diagnostics(parsed)
         .map(ResolveSuccess::into_tree)
@@ -941,6 +940,3 @@ mod missing_source_context_tests {
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

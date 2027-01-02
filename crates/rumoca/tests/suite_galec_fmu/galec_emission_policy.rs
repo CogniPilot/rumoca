@@ -564,3 +564,77 @@ fn every_inline_setting_computes_bit_identical_values() {
         );
     }
 }
+
+#[test]
+fn directory_package_keeps_legacy_roles_and_rejects_mixed_projections() {
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let source = write_fixture(root, MODEL, FIXTURE);
+    let target = root.join("copied-target");
+    fs::create_dir(&target).unwrap();
+    let builtin = rumoca_phase_codegen::templates::builtin_target("galec-production").unwrap();
+    for template in builtin.templates {
+        fs::write(target.join(template.path), template.source).unwrap();
+    }
+    let manifest = target.join("target.toml");
+    let run = |case: &str, text: &str| {
+        fs::write(&manifest, text).unwrap();
+        run_compile_target_with(
+            &source,
+            target.to_str().unwrap(),
+            &root.join(case),
+            &["--inline-policy", "all"],
+        )
+    };
+    let current = builtin.manifest;
+    let legacy = current.replace("structured_reference = true\n", "");
+    let renamed = legacy.replace("name = \"galec-production\"", "name = \"custom-package\"");
+    for (case, text) in [
+        ("current", current),
+        ("legacy", &legacy),
+        ("renamed", &renamed),
+    ] {
+        let output = run(case, text);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let read = |file: &str| fs::read_to_string(root.join(case).join(MODEL).join(file)).unwrap();
+        let ac = read("AlgorithmCode/EmissionPolicyDial.alg");
+        assert!(ac.contains("function squareTwice"));
+        let c = read("ProductionCode/EmissionPolicyDial.c");
+        assert!(!defines_function(&c, "squareTwice"));
+        let digest = c
+            .split("Solve program digest (BLAKE3): ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert!(read("ProductionCode/EmissionPolicyDial.h").contains(digest));
+        assert!(read("ProductionCode/manifest.xml").contains(digest));
+    }
+    let partial = current.replacen("structured_reference = true\n", "", 1);
+    let mixed = current.replace(
+        "id = \"c_source\"",
+        "id = \"c_source\"\nstructured_reference = true",
+    );
+    let inverted = current.replace(
+        "structured_reference = true",
+        "structured_reference = false",
+    );
+    let swapped = current.replace("model.c.jinja", "model.alg.jinja");
+    for (case, text) in [
+        ("partial", partial),
+        ("mixed", mixed),
+        ("inverted", inverted),
+        ("swapped", swapped),
+    ] {
+        let output = run(case, &text);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("structured_reference"));
+        assert!(!root.join(case).join(MODEL).exists());
+        assert!(!root.join(case).join(format!("{MODEL}.efmu")).exists());
+    }
+}

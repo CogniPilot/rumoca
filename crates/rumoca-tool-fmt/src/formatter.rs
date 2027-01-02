@@ -1,16 +1,21 @@
 //! Modelica formatter implementation.
 
+mod coverage;
+mod dymola;
+#[cfg(test)]
+mod redeclaration_value_tests;
+#[cfg(test)]
+mod stability_tests;
+#[cfg(test)]
+mod tests;
+mod trivia;
+
 use crate::format_errors::FormatError;
 use crate::format_options::{FormatOptions, FormatProfile};
 
 use rumoca_compile::parsing::{ast, parse_source_to_ast};
 use rumoca_core::{Causality, OpBinary, Span, Token, Variability};
 use std::ops::ControlFlow::{self, Continue};
-
-mod dymola;
-
-mod coverage;
-mod trivia;
 
 pub use coverage::{FormatCoverageCategory, FormatCoverageCategoryReport, FormatCoverageReport};
 
@@ -1709,10 +1714,3 @@ impl ast::Visitor for AstTriviaReplacementCollector<'_, '_> {
         Continue(())
     }
 }
-
-#[cfg(test)]
-mod redeclaration_value_tests;
-#[cfg(test)]
-mod stability_tests;
-#[cfg(test)]
-mod tests;

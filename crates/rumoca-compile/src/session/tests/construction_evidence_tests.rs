@@ -1,8 +1,8 @@
+mod fixtures;
+
 use super::*;
 use rumoca_core::PhaseError;
 use serde_json::{Value, json};
-
-mod fixtures;
 
 fn flat_fixture(case: &fixtures::Fixture) -> (flat::Model, SourceMap) {
     let name = "construction-evidence-parity.mo";

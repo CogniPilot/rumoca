@@ -20,6 +20,7 @@ package BouncingBall "Forward sensitivities through impacts"
       reinit(v, -e*pre(v));
       impacts = pre(impacts) + 1;
     end when;
+    annotation(Documentation(info="<html><p>Drop the ball from h0 metres with upward velocity v0 in metres per second. The restitution coefficient e multiplies the incoming speed to give the outgoing speed. With the defaults, the first impact is near 1.010 s.</p></html>"));
   end Flight;
 
   function impactTimeSlope "Derivative of h(T(p), p) = 0 at a transverse impact"
@@ -28,6 +29,7 @@ package BouncingBall "Forward sensitivities through impacts"
     output Real slope;
   algorithm
     slope := -heightSlope/incomingSpeed;
+    annotation(Documentation(info="<html><p>Convert a height derivative at fixed time to the derivative of the impact time. Supply the signed incoming velocity in metres per second. It must be nonzero for the crossing time to be differentiable by this formula.</p></html>"));
   end impactTimeSlope;
 
   model Sensitivities "Columns of d(h,v)/d(h0,v0) at fixed observation time"
@@ -53,7 +55,8 @@ package BouncingBall "Forward sensitivities through impacts"
       reinit(dh_dv0, e*pre(v)*dT_dv0);
       reinit(dv_dv0, -e*pre(dv_dv0) + (1 + e)*g*dT_dv0);
     end when;
-    annotation(experiment(StopTime=7, Interval=0.01, Tolerance=1e-9));
+    annotation(experiment(StopTime=7, Interval=0.01, Tolerance=1e-9),
+      Documentation(info="<html><p>Follow changes in height and velocity due to each initial condition. The impact time also moves. With a release from rest, dv_dv0 returns to one after each impact when measured at a fixed observation time.</p></html>"));
   end Sensitivities;
 
   model Comparison "Finite differences of two independently perturbed flights"
@@ -66,6 +69,8 @@ package BouncingBall "Forward sensitivities through impacts"
     Real fd_v_h0 = (higher.v - v)/deltaH;
     Real fd_h_v0 = (faster.h - h)/deltaV;
     Real fd_v_v0 = (faster.v - v)/deltaV;
-    annotation(experiment(StopTime=7, Interval=0.01, Tolerance=1e-9));
+    annotation(experiment(StopTime=7, Interval=0.01, Tolerance=1e-9),
+      Documentation(info="<html><p>Compare the two sensitivity columns with forward differences. Vary deltaH in metres and deltaV in metres per second separately. Near a jump, the reference and perturbed trajectories can be on different flights.</p></html>"));
   end Comparison;
+  annotation(Documentation(info="<html><p>Run Sensitivities for derivatives of a falling ball at fixed times, then compare with the perturbed trajectories in Comparison. The default seven-second experiment includes seven impacts. A velocity jump has distinct left and right limits.</p></html>"));
 end BouncingBall;

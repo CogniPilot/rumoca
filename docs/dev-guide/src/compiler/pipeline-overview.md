@@ -23,7 +23,7 @@ Modelica source (.mo)
    ▼
   Solve ─────────────────── rumoca-ir-solve
    │
-   ├── simulate             rumoca-sim, rumoca-solver-*
+   ├── simulate             rumoca-sim, rumoca-solver
    └── generate code        rumoca-phase-codegen + targets
 ```
 
@@ -61,14 +61,19 @@ The narrative below is the mental model.
    representation — scalar programs and tensor program nodes — that
    execution backends consume directly.
 
-You can watch every step on a real model:
+From the repository root, inspect one small model at several stages.
+The syntax tree preserves the source structure. The differential-algebraic
+equations show the relation between the state and its rate of change.
 
 ```bash
-rumoca compile Model.mo --emit ast-json   # flat-mo, dae-mo, and later *-json are also available
-rumoca compile Model.mo --emit solve-json
-rumoca compile Model.mo --inspect structure
-rumoca compile Model.mo --target c-ode -o /tmp/out -v # phase timing lines
+rumoca compile examples/models/SympyDecay.mo --emit ast-json
+rumoca compile examples/models/SympyDecay.mo --emit dae-mo
+rumoca compile examples/models/SympyDecay.mo --inspect structure
+rumoca compile examples/models/SympyDecay.mo --target c-ode -o generated
 ```
+
+Look for one state, `x`, and a rate equal to `-k*x`. The last command writes
+`SympyDecay_ode.c` and `SympyDecay_ode.h` in `generated/`.
 
 ## Try It Here
 
@@ -88,6 +93,10 @@ equation
   annotation(experiment(StopTime = 10.0));
 end Mixer;
 ```
+
+The exchange terms cancel in the sum. Check that `h1 + h2` stays at 1
+and the two levels approach 0.5. Doubling `k` should halve the time to reach
+the same level difference.
 
 ## Where the Boundaries Bite
 

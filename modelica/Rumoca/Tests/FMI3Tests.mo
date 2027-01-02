@@ -118,4 +118,9 @@ model FMI3Tests "Event iteration and communication intervals shared by FMI hosts
   Boolean policiesValid = check(1.0);
 equation
   assert(policiesValid, "Model Exchange updates and Co-Simulation commit and retry rules");
+  annotation(Documentation(info="<html>
+<p>Exercise event iteration separately from communication steps. The test helpers include an
+independent four-stage update and a cubic sampler so the interval and sample calculations can
+be checked against explicit reference expressions.</p>
+</html>"));
 end FMI3Tests;

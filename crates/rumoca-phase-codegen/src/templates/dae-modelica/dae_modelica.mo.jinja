@@ -1,5 +1,5 @@
 {#- A flattened hierarchical variable name as a quoted Modelica identifier. -#}
-{% macro qname(name) -%}{{ ("'" ~ name ~ "'") if ("." in name or "$" in name) else name }}{%- endmacro %}
+{% macro qname(name) -%}{{ name | modelica_flat_name }}{%- endmacro %}
 
 {% macro scalar_name(scalar, provenance) -%}
 {%- if scalar == "real" -%}Real
@@ -133,11 +133,11 @@
   {%- endif -%}
   {{- expr(op.operand) }})
 {%- elif op.kind == "binary" -%}({{ expr(op.lhs) }} {{ binary_operator(op.operator, e.provenance) }} {{ expr(op.rhs) }})
-{%- elif op.kind == "conditional" -%}
+{%- elif op.kind == "conditional" -%}(
   {%- for ordinal in range(0, op.operands | length - 1, 2) -%}
     {{ "if" if loop.first else " elseif" }} {{ expr(op.operands[ordinal]) }} then {{ expr(op.operands[ordinal + 1]) }}
   {%- endfor -%}
-  {{ " else " }}{{ expr(op.operands[op.operands | length - 1]) }}
+  {{ " else " }}{{ expr(op.operands[op.operands | length - 1]) }})
 {%- elif op.kind == "array" -%}{{ "{" }}{{ expression_list(op.elements) }}{{ "}" }}
 {%- elif op.kind == "record" -%}{{ dae.value_types[e.value_type_id].value_type.record_name }}({{ expression_list(op.fields) }})
 {%- elif op.kind == "field" -%}

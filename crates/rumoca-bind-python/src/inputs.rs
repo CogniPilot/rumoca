@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rumoca_compile::compile::{Session, SessionChange, SessionConfig};
 use rumoca_compile::parsing::collect_compile_unit_source_files;
-use rumoca_compile::source_roots::canonical_path_key;
+use rumoca_compile::source_roots::{canonical_path_key, source_root_source_set_key};
 
 use crate::PyRuntimeStringError;
 
@@ -16,9 +16,42 @@ pub(crate) enum Source<'a> {
     Inline(&'a str),
 }
 
+/// File-backed tasks cannot see unrelated documents from Session.loads or
+/// a previous scenario. Keep one bounded incremental session for the active
+/// model file. Switching files still benefits from the parsed root disk cache.
+pub(crate) struct FileOperations {
+    pub(crate) numerics: bool,
+    active: Option<(String, Box<CompileSession>)>,
+}
+
+impl FileOperations {
+    pub(crate) fn new(numerics: bool) -> Self {
+        Self {
+            numerics,
+            active: None,
+        }
+    }
+
+    pub(crate) fn for_file(&mut self, path: &str) -> &mut CompileSession {
+        let key = canonical_path_key(path);
+        if self.active.as_ref().is_some_and(|(old, _)| old != &key) {
+            self.active = None;
+        }
+        let (_, session) = self.active.get_or_insert_with(|| {
+            let config = SessionConfig {
+                user_numerics: self.numerics,
+                ..SessionConfig::default()
+            };
+            (key, Box::new(CompileSession::new(config)))
+        });
+        session
+    }
+}
+
 pub(crate) struct CompileSession {
     pub(crate) compiler: Session,
     disk_files: BTreeSet<String>,
+    selected_sets: Vec<String>,
 }
 
 impl CompileSession {
@@ -26,7 +59,28 @@ impl CompileSession {
         Self {
             compiler: Session::new(config),
             disk_files: BTreeSet::new(),
+            selected_sets: Vec::new(),
         }
+    }
+
+    /// Reconcile at the load boundary, after merging session and operation
+    /// roots. Record membership before any fallible load so the next request
+    /// also withdraws partially loaded roots. Inline libraries are separate.
+    pub(crate) fn select_roots(&mut self, paths: &[String]) {
+        let next = paths
+            .iter()
+            .map(|path| source_root_source_set_key(path))
+            .collect::<Vec<_>>();
+        let shared = self
+            .selected_sets
+            .iter()
+            .zip(&next)
+            .take_while(|(a, b)| a == b)
+            .count();
+        for key in &self.selected_sets[shared..] {
+            self.compiler.remove_source_set(key);
+        }
+        self.selected_sets = next;
     }
 
     pub(crate) fn load_local(

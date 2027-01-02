@@ -259,4 +259,9 @@ package ParkedVehicle "Parked vehicle inference from a north-up aerial survey"
     step = 0.035*(target-score)/(1+iteration/6000);
     nextOffset = offset+step;
   end Probability;
+  annotation(Documentation(info="<html>
+<p>Supply an sRGB byte triplet to <code>Pixel</code>. The thresholds use a 0 to 255 range, so
+normalized inputs would classify even white as dark. The resulting flags describe visual
+evidence for the placement heuristic.</p>
+</html>"));
 end ParkedVehicle;

@@ -37,4 +37,11 @@ algorithm
   end if;
 
   v := A * {q_n[2], q_n[3], q_n[4]};
+  annotation(Documentation(info="<html>
+<p>The result is a rotation vector in radians, with length at most π. The function
+normalizes the quaternion and reverses its sign if the scalar entry is negative. Thus
+<code>{-1,0,0,0}</code> maps to the zero vector.</p>
+<p>At exactly half a turn either axis sign describes the same rotation. A sequence of log
+values can jump across this boundary even when the orientation varies smoothly.</p>
+</html>"));
 end log_map;

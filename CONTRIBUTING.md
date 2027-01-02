@@ -1,6 +1,7 @@
 # Contributing to Rumoca
 
-Contributions are welcome.
+Start with a small model and an expected result. A reproducible numerical
+discrepancy, a clearer example or a focused regression test can each help.
 
 ## License and sign-off
 
@@ -15,6 +16,18 @@ Every commit must carry a `Signed-off-by` line certifying the
 email. Both must be real; the sign-off is the certification that you have the
 right to submit the work under the project's license.
 
+Review every commit unique to your branch, including merges. After updating
+your local view of the target branch, run this from the repository root
+(replace `origin/main` if your PR targets another branch).
+
+```sh
+git log origin/main..HEAD --format='%h %s%n  %(trailers:key=Signed-off-by)'
+```
+
+An empty trailer line flags a missing sign-off. Review the identity and the
+contribution itself. A Git signature (`-S`) and a DCO trailer (`-s`) serve
+different purposes. Only the contributor can make their certification.
+
 Do not add third-party code, generated output, or specification text to this
 repository without recording its license. Vendored trees keep their upstream
 license file in place and are listed in
@@ -28,13 +41,24 @@ and `nix run nixpkgs#cargo-about` otherwise.
 
 ## Setup
 
-Install the `xtask` developer CLI launcher once:
+Work from the repository root with the [pinned Rust toolchain](rust-toolchain.toml).
+See [Local prerequisites](#local-prerequisites) for optional environments.
+Check that the compiler can read a self-contained example before fetching
+additional Modelica libraries.
+
+```sh
+cargo run --locked -p rumoca -- compile examples/models/SympyDecay.mo --model SympyDecay --emit dae-mo
+```
+
+Look for a single rate equation equivalent to `der(x) = -k*x`.
+The repository [Cargo alias](.cargo/config.toml) already provides `cargo xtask`.
+To also use `xtask` directly, install the launcher once.
 
 ```bash
 cargo xtask repo cli install
 ```
 
-That installs the `xtask` launcher, installs shell completions for the detected shell, and uses your cargo bin directory, usually `~/.cargo/bin`.
+The installer adds shell completions for the detected shell and uses your Cargo bin directory.
 If that directory is not already on `PATH`, `xtask` will print shell-specific fixups.
 
 If you want `xtask` to write the persistent PATH update for you:
@@ -53,7 +77,7 @@ cargo xtask repo hooks install
 
 The canonical top-level command groups are:
 
-- `cargo xtask verify full` for the full local/CI verification suite
+- `cargo xtask verify full` for the extended local verification suite
 - `cargo xtask verify quick` for lint, MSL parity, the pinned corpus, architecture gates, and workspace tests
 - `cargo xtask verify ...` for local and CI verification gates
 - `cargo xtask verify solver-benchmark` for integrators or `cargo xtask verify solver-benchmark --linear-algebra` for [dense and sparse solver comparisons](examples/benchmarks/solvers/README.md)
@@ -122,10 +146,11 @@ Volta, nvm, or the official Node installer, then retry that command.
 
 ### Kani bounded verification
 
-The SPEC_0037 verification track carries its bounded-verification harnesses in
-`rumoca-solver`. Each property is written once as a plain function with two
-drivers: `#[cfg(kani)]` proof harnesses and, under `#[cfg(not(kani))]`, a
-`proptest` fallback stating the identical property.
+The [proof manifest](infra/verification/kani-proofs.json) lists the required
+harnesses in `rumoca-solver` and `rumoca-ir-solve`. Each entry names a
+kernel, assumptions, bounds and required coverage of cases. See
+[compiler assurance](docs/dev-guide/src/architecture/assurance-evidence.md)
+for how these checks relate to the draft [SPEC_0037](spec/SPEC_0037_FORMALLY_VERIFIED_COMPILER.md).
 
 The official Linux flake pins Kani 0.67.0 and its matching Rust nightly in a
 dedicated shell, leaving the ordinary development toolchain unchanged. Run the
@@ -135,7 +160,7 @@ required proof set with:
 nix develop .#kani --command cargo xtask verify kani
 ```
 
-The command rejects any other Kani version and drives the solver harnesses from
+The command rejects any other Kani version and runs the harnesses from
 the checked-in `infra/verification/kani-proofs.json` manifest. Add a harness to that
 manifest in the same change that makes it required; every entry MUST declare its
 production kernel, symbolic inputs, enumeration barrier, counterexample meaning,
@@ -144,7 +169,7 @@ entries without one. GitHub CI runs this exact
 gate with a bounded Linux job and uploads the versioned, per-harness result at
 `target/verification/kani-summary.json`.
 
-The gate verifies one Kani harness at a time as required by SPEC_0037. Cargo's
+The gate verifies one Kani harness at a time. Cargo's
 build jobs still use the repository's normal host-aware resource budget.
 
 Ordinary `cargo test -p rumoca-solver` still runs the `proptest` fallbacks. A
@@ -179,8 +204,9 @@ cargo xtask verify template-runtimes
 
 `cargo xtask verify quick` runs lint, full MSL parity, the pinned real-model
 corpus, architecture gates, and workspace tests. `cargo xtask verify full`
-also runs examples, binary builds, template runtimes, coverage, documentation,
-VS Code, and browser/WASM gates. The full suite expects the same local
+also runs examples, binary builds, template runtimes, installed-wheel and
+guide tests, coverage, documentation, VS Code, browser/WASM and full-MSL
+editor checks. The full suite expects the same local
 prerequisites that CI installs: `cargo-llvm-cov`, Node 22/npm for package/web
 tasks, and the wasm Rust target/tooling. Both suites require the external
 model libraries used by their corpus gates.

@@ -70,6 +70,10 @@ pub enum EvalError {
         span: Span,
     },
 
+    /// A scalar power has no value in its Modelica operand domain.
+    #[error("invalid exponentiation (MLS §10.6.7): {reason}")]
+    InvalidPower { reason: &'static str, span: Span },
+
     /// Division by zero
     #[error("division by zero")]
     DivisionByZero { span: Span },
@@ -183,6 +187,7 @@ impl EvalError {
                 Some(RuntimeDependentReason::UnimplementedForm)
             }
             Self::TypeMismatch { .. }
+            | Self::InvalidPower { .. }
             | Self::DivisionByZero { .. }
             | Self::CircularDependency { .. }
             | Self::IndexOutOfBounds { .. }
@@ -201,6 +206,7 @@ impl EvalError {
     pub fn span(&self) -> Option<Span> {
         match self {
             Self::TypeMismatch { span, .. }
+            | Self::InvalidPower { span, .. }
             | Self::DivisionByZero { span }
             | Self::UnknownFunction { span, .. }
             | Self::UnknownVariable { span, .. }

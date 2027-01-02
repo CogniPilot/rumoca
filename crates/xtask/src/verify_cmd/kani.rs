@@ -27,6 +27,7 @@ const KNOWN_CLAIM_IDS: &[&str] = &[
     "ME-STATE-001",
     "ME-BRAND-001",
     "SIM-010",
+    "SOLVE-C13",
     "BEHAVIOR-PIN",
 ];
 
@@ -458,6 +459,7 @@ fn is_kani_attribute(attribute: &syn::Attribute, name: &str) -> bool {
 
 #[derive(Clone, Copy, Default)]
 struct ParsedHarnessResult {
+    ambiguous: bool,
     success: Option<bool>,
     elapsed_seconds: Option<f64>,
     covers_satisfied: Option<u32>,
@@ -486,6 +488,7 @@ fn run_workspace_proofs(
     manifest_proof_count: usize,
     shard: Option<(usize, usize)>,
 ) -> Result<()> {
+    let before = proof_source_provenance(root)?;
     let packages = manifest
         .proofs
         .iter()
@@ -530,6 +533,10 @@ fn run_workspace_proofs(
         .iter()
         .zip(&parsed)
         .all(|(proof, result)| covers_match(proof.covers, *result));
+    ensure!(
+        proof_source_provenance(root)? == before,
+        "Kani proof source changed while verification was running"
+    );
     write_summary(
         root,
         manifest,
@@ -546,7 +553,7 @@ fn run_workspace_proofs(
     ensure!(command_success, "one or more Kani proof packages failed");
     for (proof, result) in manifest.proofs.iter().zip(&parsed) {
         ensure!(
-            result.success == Some(true) && result.elapsed_seconds.is_some(),
+            result.complete(),
             "successful Kani output lacked a complete result for {}::{}",
             proof.package,
             proof.harness
@@ -623,35 +630,74 @@ fn run_kani_package(
     })
 }
 
+impl ParsedHarnessResult {
+    fn complete(self) -> bool {
+        !self.ambiguous && self.success == Some(true) && self.elapsed_seconds.is_some()
+    }
+
+    fn record(&mut self, line: &str) {
+        if let Some(verdict) = line.strip_prefix("VERIFICATION:- ") {
+            self.ambiguous |= self.success.is_some();
+            self.success = Some(verdict == "SUCCESSFUL");
+        } else if let Some(elapsed) = line.strip_prefix("Verification Time: ") {
+            self.ambiguous |= self.elapsed_seconds.is_some();
+            self.elapsed_seconds = elapsed
+                .strip_suffix('s')
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|s| s.is_finite() && *s > 0.0);
+            self.ambiguous |= self.elapsed_seconds.is_none();
+        } else if line.ends_with("cover properties satisfied") {
+            self.ambiguous |= self.covers_satisfied.is_some() || self.covers_total.is_some();
+            let fields = line.split_whitespace().collect::<Vec<_>>();
+            if let [
+                "**",
+                satisfied,
+                "of",
+                total,
+                "cover",
+                "properties",
+                "satisfied",
+            ] = fields.as_slice()
+            {
+                self.covers_satisfied = satisfied.parse().ok();
+                self.covers_total = total.parse().ok();
+                self.ambiguous |= self.covers_satisfied.is_none() || self.covers_total.is_none();
+            } else {
+                self.ambiguous = true;
+            }
+        }
+    }
+}
+
 fn parse_kani_results(output: &str, manifest: &KaniProofManifest) -> Vec<ParsedHarnessResult> {
+    // The source discovery pass already enforces unique terminal names per
+    // package, including proofs inside nested modules. Never use substrings.
+    let mut remaining = manifest
+        .proofs
+        .iter()
+        .enumerate()
+        .map(|(index, proof)| (proof.harness.as_str(), index))
+        .collect::<BTreeMap<_, _>>();
     let mut results = vec![ParsedHarnessResult::default(); manifest.proofs.len()];
     let mut current = None;
-    for line in output.lines() {
-        if line.contains("Checking harness ") {
-            current = manifest
-                .proofs
-                .iter()
-                .enumerate()
-                .filter(|(_, proof)| line.contains(&proof.harness))
-                .max_by_key(|(_, proof)| proof.harness.len())
-                .map(|(index, _)| index);
-            continue;
+    let mut ambiguous = false;
+    for line in output.lines().map(str::trim) {
+        if let Some((prefix, name)) = line.split_once("Checking harness ") {
+            // Parallel output is only diagnostic. Its result lines have no
+            // thread identity. The pinned invocation requires --jobs 1.
+            ambiguous |= !prefix.is_empty();
+            current = name
+                .strip_suffix("...")
+                .and_then(|s| s.rsplit("::").next())
+                .and_then(|name| remaining.remove(name));
+            ambiguous |= current.is_none();
+        } else if let Some(index) = current {
+            results[index].record(line);
         }
-        let Some(index) = current else {
-            continue;
-        };
-        if line.contains("VERIFICATION:- SUCCESSFUL") {
-            results[index].success = Some(true);
-        } else if line.contains("VERIFICATION:- FAILED") {
-            results[index].success = Some(false);
-        }
-        if let Some((_, elapsed)) = line.split_once("Verification Time:") {
-            results[index].elapsed_seconds = elapsed.trim().trim_end_matches('s').parse().ok();
-        }
-        if line.contains("cover properties satisfied") {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            results[index].covers_satisfied = fields.get(1).and_then(|field| field.parse().ok());
-            results[index].covers_total = fields.get(3).and_then(|field| field.parse().ok());
+    }
+    if ambiguous {
+        for result in &mut results {
+            result.ambiguous = true;
         }
     }
     results
@@ -665,6 +711,37 @@ fn covers_match(expected: u32, result: ParsedHarnessResult) -> bool {
     }
 }
 
+fn proof_sha256(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    Ok(format!("{:x}", Sha256::digest(fs::read(path)?)))
+}
+
+fn proof_source_provenance(root: &Path) -> Result<serde_json::Value> {
+    let git = |args: &[&str]| {
+        let mut command = xtask::git_at(root);
+        command.args(args);
+        crate::run_capture(command)
+    };
+    let source_commit = git(&["rev-parse", "HEAD"])?.trim().to_string();
+    let tree = git(&["rev-parse", "HEAD^{tree}"])?.trim().to_string();
+    let clean = git(&["status", "--porcelain"])?.is_empty();
+    let expected = std::env::var("CI_SOURCE_SHA").ok();
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        ensure!(
+            clean && expected.as_deref() == Some(source_commit.as_str()),
+            "Kani CI source must be the exact clean requested revision"
+        );
+    }
+    Ok(serde_json::json!({
+        "source_commit": source_commit,
+        "tree": tree,
+        "clean": clean,
+        "manifest_sha256": proof_sha256(&root.join(MANIFEST_PATH))?,
+        "ci_run_id": std::env::var("GITHUB_RUN_ID").ok(),
+        "ci_run_attempt": std::env::var("GITHUB_RUN_ATTEMPT").ok(),
+    }))
+}
+
 fn write_summary(root: &Path, manifest: &KaniProofManifest, run: KaniRunSummary<'_>) -> Result<()> {
     let path = run.shard.map_or_else(
         || root.join(SUMMARY_PATH),
@@ -675,11 +752,12 @@ fn write_summary(root: &Path, manifest: &KaniProofManifest, run: KaniRunSummary<
         },
     );
     fs::create_dir_all(path.parent().expect("summary path has a parent"))?;
+    let provenance = proof_source_provenance(root)?;
     let proofs: Vec<_> = manifest
         .proofs
         .iter()
         .zip(run.parsed)
-        .map(|(proof, result)| {
+        .map(|(proof, result)| -> Result<_> {
             let elapsed_seconds = result
                 .elapsed_seconds
                 .or_else(|| run.package_elapsed_seconds.get(&proof.package).copied())
@@ -689,8 +767,10 @@ fn write_summary(root: &Path, manifest: &KaniProofManifest, run: KaniRunSummary<
             } else {
                 "package_total_fallback"
             };
-            serde_json::json!({
+            Ok(serde_json::json!({
                 "package": proof.package,
+                "source": proof.source,
+                "source_sha256": proof_sha256(&root.join(&proof.source))?,
                 "harness": proof.harness,
                 "claims": proof.claims,
                 "selection": proof.selection,
@@ -701,20 +781,17 @@ fn write_summary(root: &Path, manifest: &KaniProofManifest, run: KaniRunSummary<
                 "covers_total": result.covers_total,
                 "elapsed_seconds": elapsed_seconds,
                 "elapsed_source": elapsed_source,
-                "success": result.success == Some(true)
-                    && result.elapsed_seconds.is_some()
+                "success": result.complete()
                     && covers_match(proof.covers, *result)
-            })
+            }))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let success = run.command_success
         && run.cover_obligations_satisfied
-        && run
-            .parsed
-            .iter()
-            .all(|result| result.success == Some(true) && result.elapsed_seconds.is_some());
+        && run.parsed.iter().all(|result| result.complete());
     let summary = serde_json::json!({
-        "schema_version": 2,
+        "schema_version": 3,
+        "source_provenance": provenance,
         "verifier": "kani",
         "kani_version": manifest.kani_version,
         "packages": run.package_elapsed_seconds.keys().collect::<Vec<_>>(),
@@ -968,6 +1045,34 @@ mod tests {
     }
 
     #[test]
+    fn kani_requires_one_exact_result_and_positive_finite_time() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut manifest = load_manifest(&root).unwrap();
+        manifest.proofs.truncate(1);
+        let name = &manifest.proofs[0].harness;
+        let valid = format!(
+            "Checking harness nested::{name}...\n ** 3 of 3 cover properties satisfied\nVERIFICATION:- SUCCESSFUL\nVerification Time: 0.1s\n"
+        );
+        let parse = |s: &str| parse_kani_results(s, &manifest)[0];
+        assert!(parse(&valid).complete() && covers_match(3, parse(&valid)));
+        for invalid in [
+            valid.replace(name, &format!("{name}_unlisted")),
+            valid.replace(name, &format!("longer_{name}")),
+            valid.replace("SUCCESSFUL", "SUCCESSFUL_EXTRA"),
+            valid.replace("0.1s", "0s"),
+            valid.replace("0.1s", "-1s"),
+            valid.replace("0.1s", "NaNs"),
+            valid.replace("0.1s", "infs"),
+            valid.repeat(2),
+            format!("{valid}Verification Time: 0.2s\n"),
+            format!("{valid}VERIFICATION:- SUCCESSFUL\n"),
+            format!("{valid} ** 3 of 3 cover properties satisfied\n"),
+        ] {
+            assert!(!parse(&invalid).complete(), "{invalid}");
+        }
+    }
+
+    #[test]
     fn interleaved_parallel_output_is_not_accepted_as_complete() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut manifest = load_manifest(&root).expect("checked-in Kani manifest should be valid");
@@ -989,6 +1094,7 @@ mod tests {
         assert_eq!(parsed[0].elapsed_seconds, None);
         assert_eq!(parsed[1].success, Some(true));
         assert_eq!(parsed[1].elapsed_seconds, Some(0.250));
+        assert!(!parsed[1].complete());
         assert!(
             parsed
                 .iter()

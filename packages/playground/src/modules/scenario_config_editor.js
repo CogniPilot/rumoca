@@ -22,7 +22,6 @@ function scenarioShellThemeCss(theme) {
 }
 
 function buildScenarioConfigErrorDocument(path, error, theme = '') {
-    const stateJson = JSON.stringify({ path });
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -40,7 +39,7 @@ function buildScenarioConfigErrorDocument(path, error, theme = '') {
     button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid; background: transparent; cursor: pointer; }
   </style>
 </head>
-<body>
+<body data-scenario-path="${escapeHtml(path)}">
   <div class="page">
     <div class="header">
       <div>
@@ -52,11 +51,11 @@ function buildScenarioConfigErrorDocument(path, error, theme = '') {
     <div class="error">${escapeHtml(error?.message || error || 'Unable to load scenario config')}</div>
   </div>
   <script>
-    const state = ${stateJson};
+    const path = document.body.dataset.scenarioPath;
     document.getElementById('rawBtn').addEventListener('click', () => {
       const host = globalThis.parent && globalThis.parent.RumocaScenarioConfigHost;
       if (host && typeof host.request === 'function') {
-        host.request('toggleRaw', { path: state.path }).catch(() => {});
+        host.request('toggleRaw', { path }).catch(() => {});
       }
     });
   </script>
@@ -65,7 +64,6 @@ function buildScenarioConfigErrorDocument(path, error, theme = '') {
 }
 
 function buildScenarioConfigLoadingDocument(path, theme = '') {
-    const stateJson = JSON.stringify({ path });
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -82,7 +80,7 @@ function buildScenarioConfigLoadingDocument(path, theme = '') {
     button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid; background: transparent; cursor: pointer; }
   </style>
 </head>
-<body>
+<body data-scenario-path="${escapeHtml(path)}">
   <div class="page">
     <div class="header">
       <div>
@@ -94,11 +92,11 @@ function buildScenarioConfigLoadingDocument(path, theme = '') {
     <div class="status">Loading typed scenario controls...</div>
   </div>
   <script>
-    const state = ${stateJson};
+    const path = document.body.dataset.scenarioPath;
     document.getElementById('rawBtn').addEventListener('click', () => {
       const host = globalThis.parent && globalThis.parent.RumocaScenarioConfigHost;
       if (host && typeof host.request === 'function') {
-        host.request('toggleRaw', { path: state.path }).catch(() => {});
+        host.request('toggleRaw', { path }).catch(() => {});
       }
     });
   </script>
@@ -304,14 +302,22 @@ export function createScenarioConfigEditorController({
         if (!shared.isRumocaScenarioPath(scenarioPath)) {
             throw new Error('Scenario config path is required.');
         }
+        const expectedContent = workspaceFs.getFileContent(scenarioPath);
         const latest = await scenarioInterface.execute('rumoca.scenario.getScenarioConfigFull', {
             path: scenarioPath,
         });
-        const latestConfig = latest?.config && typeof latest.config === 'object' ? latest.config : {};
+        if (workspaceFs.getFileContent(scenarioPath) !== expectedContent) {
+            throw new Error('Scenario changed while editing; raw text was preserved.');
+        }
+        if (!latest?.ok || !latest.config || typeof latest.config !== 'object') {
+            throw new Error(latest?.error || 'Scenario changed to invalid TOML; raw text was preserved.');
+        }
+        const latestConfig = latest.config;
         const config = shared.applyScenarioConfigEdits(latestConfig, edits);
         const response = await scenarioInterface.execute('rumoca.scenario.setScenarioConfig', {
             path: scenarioPath,
             config,
+            expectedContent,
         });
         refreshOpenEditorContent(scenarioPath);
         syncAll();

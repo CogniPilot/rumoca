@@ -1,9 +1,10 @@
 //! Public Markdown and machine-readable results. Only verified measurements
 //! enter a count. Always write the report before signaling a partial run.
+mod data;
+
 use super::*;
 use std::fmt::Write as _;
 
-mod data;
 use data::Results;
 
 const REPO: &str = "https://github.com/CogniPilot/rumoca";

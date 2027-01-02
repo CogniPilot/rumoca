@@ -29,4 +29,10 @@ algorithm
   end for;
   (coefficientMap, accepted) := LinearAlgebra.solve(
     constraints, identityMatrix);
+  annotation(Documentation(info="<html>
+<p>Reuse the map when many segments share a positive interval length and the same number
+of endpoint conditions. Count the value as the first condition. Check
+<code>accepted</code>, then multiply the map by a column containing all start
+conditions followed by all end conditions, each in increasing derivative order.</p>
+</html>"));
 end hermiteCoefficientMap;

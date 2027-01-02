@@ -29,4 +29,9 @@ algorithm
     next := predicted;
     correctionAccepted := false;
   end if;
+  annotation(Documentation(info="<html>
+<p>Pass elapsed time in seconds and retain <code>next</code> for the following sample. When a
+motion capture frame is missing, set <code>measurementValid</code> to false. The prediction
+still advances and <code>correctionAccepted</code> is false.</p>
+</html>"));
 end step;

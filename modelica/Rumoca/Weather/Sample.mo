@@ -37,4 +37,12 @@ equation
   sunEast=-cos(declination)*sin(hourAngle);
   sunNorth=sin(declination)*cos(phi)-cos(declination)*sin(phi)*cos(hourAngle);
   sunUp=sin(declination)*sin(phi)+cos(declination)*cos(phi)*cos(hourAngle);
+  annotation(Documentation(info="<html>
+<p>Wind bearing is the direction of motion in radians measured from east toward north. It
+has no physical meaning in calm air. Use degrees for latitude and longitude, Unix
+seconds for UTC, and mm/h of liquid equivalent for precipitation.</p>
+<p>Cloud cover is one minus the product of the clear fractions. Two half-covered layers
+and one clear layer give 0.75 total cover. Optical range combines the supplied
+visibility with estimated precipitation losses.</p>
+</html>"));
 end Sample;
