@@ -268,6 +268,8 @@ enum CoverageCommand {
     Report(CoverageReportArgs),
     /// Fail on new functions no test executes and on a workspace line-coverage drop
     Gate(CoverageGateArgs),
+    /// Check a coverage artifact against this checkout without promoting or issuing a receipt.
+    VerifyProfile { directory: PathBuf, commit: String },
 }
 
 #[derive(Debug, Args, Clone)]
@@ -535,6 +537,9 @@ fn cmd_coverage(args: CoverageArgs) -> Result<()> {
         CoverageCommand::Run(args) => cmd_coverage_run(args),
         CoverageCommand::Report(args) => cmd_coverage_report(args),
         CoverageCommand::Gate(args) => cmd_coverage_gate(args),
+        CoverageCommand::VerifyProfile { directory, commit } => {
+            coverage_gate::verify_profile(&repo_root(), &directory, &commit)
+        }
     }
 }
 

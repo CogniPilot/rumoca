@@ -75,8 +75,10 @@ package SeaGlint "Sunlight reflected and masked by the ocean surface"
     input Real depth,left,center,right;
     output Real visible;
   equation
-    visible=noEvent(if left>=depth then 1 else 0)
-      +noEvent(if center>=depth then 1 else 0)+noEvent(if right>=depth then 1 else 0);
+    // Keep the tap masks and their sum in the material's Real output domain.
+    visible=noEvent(if left>=depth then 1.0 else 0.0)
+      +noEvent(if center>=depth then 1.0 else 0.0)
+      +noEvent(if right>=depth then 1.0 else 0.0);
   end HarborRow;
 
   model HarborVisibility "Fraction of the sun visible over the three by three footprint"

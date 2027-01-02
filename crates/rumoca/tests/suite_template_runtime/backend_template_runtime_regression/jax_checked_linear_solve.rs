@@ -118,3 +118,16 @@ except Exception as error:
 else:
     raise AssertionError('host wrapper must consume the failure')
 "#;
+
+#[test]
+fn casadi_linear_solve_checks_numeric_and_serialized_graphs() {
+    let compiled = Compiler::new()
+        .model("StatusSolve")
+        .compile_str(SOURCE, "StatusSolve.mo")
+        .expect("compile coupled derivative system");
+    let (directory, _) = rendered_model_target(&compiled, "StatusSolve", "casadi-ode");
+    run_python(
+        &directory.path().join("StatusSolve_casadi_ode.py"),
+        include_str!("casadi_checked_linear_solve.py"),
+    );
+}

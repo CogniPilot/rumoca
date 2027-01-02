@@ -166,12 +166,22 @@ DEFAULT_X = [{% for variable in dae.variables %}{% if variable.role == "state" %
 DEFAULT_P = [{% for value in solve_parameter_defaults[:solve.solve_layout.parameter_count] %}{{ value if value is not none else 'float("nan")' }}, {% endfor %}]
 
 
-def _linsolve_component(matrix, rhs, n, component):
-	"""Solve A x = b (A row-major n*n) and return x[component]; symbolic-safe."""
-	A = ca.reshape(ca.vertcat(*matrix), n, n).T
-	b = ca.vertcat(*rhs)
-	return ca.solve(A, b)[component]
+def _solve_finite(value, role):
+	"""Keep the check on the dependency path of the complete dense value."""
+	valid = ca.mmin(ca.fabs(value) < float("inf"))
+	message = "LinearSolve.NonFinite." + role
+	if isinstance(value, ca.MX):
+		return value.attachAssert(valid, message)
+	if not bool(valid):
+		raise RuntimeError(message)
+	return value
 
+
+def _linsolve_component(matrix, rhs, n, component):
+	"""Check both operands and the entire solution before selecting a component."""
+	A = _solve_finite(ca.reshape(ca.vertcat(*matrix), n, n).T, "matrix")
+	b = _solve_finite(ca.vertcat(*rhs), "rhs")
+	return _solve_finite(ca.solve(A, b), "solution")[component]
 
 
 def init_params(p):

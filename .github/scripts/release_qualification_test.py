@@ -38,15 +38,26 @@ class Release(unittest.TestCase):
         self.assets = self.root / "release-assets"
         self.assets.mkdir()
         self.manifest = json.loads((ROOT / MANIFEST).read_text())
-        for name in ["Cargo.toml", "crates/rumoca-bind-python/pyproject.toml", "packages/vscode/package.json",
+        for name in ["Cargo.toml", "rust-toolchain.toml", "crates/rumoca-bind-python/pyproject.toml", "packages/vscode/package.json",
                      "infra/licenses/THIRD_PARTY_NOTICES.md", MANIFEST, *(p["source"] for p in self.manifest["proofs"])]:
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, self.root / name)
+        # Dependency-free crates preserve the workspace inventory while Cargo
+        # independently resolves the coverage feature request in the fixture.
+        self.cargo = tomllib.loads((self.root / "Cargo.toml").read_text())["workspace"]
+        for member in self.cargo["members"]:
+            package = self.root / member
+            (package / "src").mkdir(parents=True, exist_ok=True)
+            (package / "src/lib.rs").write_text("pub fn measured() {}\n")
+            features = ("[features]\nnative-assignments=[]\nsim-rk45=[]\n"
+                        if package.name == "rumoca-bind-wasm" else "")
+            (package / "Cargo.toml").write_text(
+                f'[package]\nname="{package.name}"\nversion="1.0.0"\nedition="2024"\n{features}')
+        subprocess.run(["cargo", "generate-lockfile", "--offline", "--quiet"], cwd=self.root, check=True)
         self.git("init", "-q", "-b", "main")
         self.git("add", ".")
         self.git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
         self.source = self.git("rev-parse", "HEAD")
-        self.cargo = tomllib.loads((self.root / "Cargo.toml").read_text())["workspace"]
         self.version = self.cargo["package"]["version"]
         self.git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "tag", "-a", "-m",
                  "trigger", "v" + self.version)
@@ -103,13 +114,24 @@ class Release(unittest.TestCase):
 
     def coverage(self):
         d = self.root / "artifacts/coverage-gate-measurement"
-        candidates = emit(d / "trim-candidates.json", {"candidates": []})
+        packages = dict.fromkeys(self.cargo["members"], [])
+        features = ["native-assignments", "sim-rk45"]
+        packages["crates/rumoca-bind-wasm"] = features
+        candidates = emit(d / "trim-candidates.json", dict(
+            candidates=[], packages=[dict(package=Path(path).name) for path in packages]))
         summary = emit(d / "workspace-summary.json", {"data": [{"totals": {"lines": dict(count=20, covered=10, percent=50)}}]})
-        (d / "coverage-commands.txt").write_text("cargo llvm-cov --workspace --tests\n")
-        scope = dict(source_commit=self.source, full_workspace=True, packages=dict.fromkeys(self.cargo["members"], []),
+        args = ["--features", ",".join("rumoca-bind-wasm/" + name for name in features)]
+        (d / "coverage-commands.txt").write_text(
+            "cargo llvm-cov clean --workspace\n"
+            f"cargo llvm-cov --workspace --tests --no-report {' '.join(args)}\n"
+            "cargo llvm-cov report --json --output-path target/llvm-cov/workspace-full.json\n"
+            "cargo llvm-cov report --json --summary-only --output-path target/llvm-cov/workspace-summary.json\n")
+        scope = dict(source_commit=self.source, full_workspace=True, packages=packages, feature_args=args,
                      cfg=["unix"], host="x86_64-unknown-linux-gnu", full_sha256="1"*64, summary_sha256=summary,
                      runbook_sha256=digest(d / "coverage-commands.txt"))
-        instrumentation = emit(d / "coverage-instrumentation.json", dict(scope=scope, measurements=[dict(executions=1)]))
+        row = dict(file="crates/rumoca-bind-wasm/src/lib.rs", line=1, column=1,
+                   symbol="rumoca_bind_wasm::measured", executions=1)
+        instrumentation = emit(d / "coverage-instrumentation.json", dict(scope=scope, measurements=[row]))
         self.receipt = dict(schema=1, success=True, full_workspace=True, source_commit=self.source, run_id="123",
                             run_attempt="1", event="push", ref=self.env["GITHUB_REF"], candidate_sha256=candidates,
                             summary_sha256=summary, instrumentation_sha256=instrumentation)
@@ -125,6 +147,45 @@ class Release(unittest.TestCase):
         self.assertEqual(result.returncode == 0, accepted, (mode, overrides, result.stderr))
         if accepted and mode == "seal":
             self.env["QUALIFICATION_SHA256"] = digest(self.assets / "qualification.json")
+        return result.stderr
+
+    def test_coverage_profile_is_checked_even_with_fresh_digests(self):
+        d = self.root / "artifacts/coverage-gate-measurement"
+        path = d / "coverage-instrumentation.json"
+        for case, message in [
+            ("feature_args", "missing field `feature_args`"),
+            ("wrong arguments", "coverage profile evidence incomplete"),
+            ("resolved features", "coverage feature resolution differs"),
+            ("uppercase digest", "coverage profile evidence incomplete"),
+            ("measurement", "missing field `file`"),
+            ("runbook", "coverage runbook differs"),
+            ("candidate packages", "complete package inventory"),
+        ]:
+            with self.subTest(case=case):
+                self.coverage()
+                inventory = json.loads(path.read_text())
+                scope = inventory["scope"]
+                if case == "feature_args":
+                    del scope["feature_args"]
+                elif case == "wrong arguments":
+                    scope["feature_args"] = ["--all-features"]
+                elif case == "resolved features":
+                    scope["packages"]["crates/rumoca-bind-wasm"] = ["native-assignments"]
+                elif case == "uppercase digest":
+                    scope["full_sha256"] = "A" * 64
+                elif case == "measurement":
+                    inventory["measurements"] = [dict(executions=1)]
+                elif case == "runbook":
+                    commands = d / "coverage-commands.txt"
+                    commands.write_text("cargo llvm-cov --workspace --tests\n")
+                    scope["runbook_sha256"] = digest(commands)
+                else:
+                    self.receipt["candidate_sha256"] = emit(d / "trim-candidates.json", dict(packages=[]))
+                self.receipt["instrumentation_sha256"] = emit(path, inventory)
+                emit(self.assets / "coverage-ci-receipt.json", self.receipt)
+                self.refresh()
+                self.assertIn(message, self.invoke("seal"))
+                self.assertFalse((self.assets / "qualification.json").exists())
 
     def test_real_annotated_trigger_and_other_tag(self):
         block = WORKFLOW.split("      - name: Detect v* tag for current commit\n")[1].split("      - name: Retain release")[0]

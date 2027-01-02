@@ -98,12 +98,43 @@ fn simulation_time_if_condition_keeps_every_branch_checked() {
     let tree = parsed_tree(source);
     let mut overlay = overlay_for(&tree, "Test", &["level", "x", "y"]);
 
-    let diagnostics = typecheck_instanced(&tree, &mut overlay, "Test")
-        .expect_err("a condition that varies at simulation time keeps both branches in the model");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code.as_deref() == Some("ET009")),
-        "expected ET009 for the non-parameter if-equation, got: {diagnostics:?}"
-    );
+    // MLS §§3.3 and 8.3.4: both branches are typed, but neither read is
+    // unconditionally evaluated. A value check here would reject a legal
+    // guarded access even when the other branch is selected throughout.
+    typecheck_instanced(&tree, &mut overlay, "Test")
+        .expect("a dynamic guard leaves the value obligation conditional");
+
+    // Check both arms independently. Neither rank nor index type depends
+    // on which value is actually read.
+    for arm in ["y = x[1];", "y = x[2];"] {
+        for invalid in ["y = x[1,1];", "y = x[true];"] {
+            let source = source.replace(arm, invalid);
+            let tree = parsed_tree(&source);
+            let mut overlay = overlay_for(&tree, "Test", &["level", "x", "y"]);
+            let diagnostics = typecheck_instanced(&tree, &mut overlay, "Test")
+                .expect_err("a simulation-time condition keeps both branches in the model");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.code.as_deref() == Some("ET009")),
+                "expected ET009 for {arm} replaced with {invalid}, got: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn event_bodies_are_typed_without_assuming_a_trigger() {
+    for (section, assign) in [("equation", "="), ("algorithm", ":=")] {
+        let source = format!(
+            "model Test discrete Real y(start=0, fixed=true); {section} when false then y {assign} sqrt(-1.0); end when; end Test;"
+        );
+        let tree = parsed_tree(&source);
+        let mut overlay = overlay_for(&tree, "Test", &["y"]);
+        typecheck_instanced(&tree, &mut overlay, "Test").expect("no event body value is required");
+        let tree = parsed_tree(&source.replace("sqrt(-1.0)", "sqrt(true)"));
+        let mut overlay = overlay_for(&tree, "Test", &["y"]);
+        let errors = typecheck_instanced(&tree, &mut overlay, "Test").expect_err("invalid type");
+        assert!(errors.iter().any(|d| d.code.as_deref() == Some("ET002")));
+    }
 }

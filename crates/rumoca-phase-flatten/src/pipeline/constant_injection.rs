@@ -538,9 +538,14 @@ pub(crate) fn eval_const_real_function_with_scope(
     if args.len() == 1
         && let Some(function) = rumoca_core::BuiltinFunction::from_name(fn_name)
         && let Some(arg) = eval(&args[0])
-        && let Some(value) = rumoca_core::apply_scalar_unary_math(function, arg)
     {
-        return Some(value);
+        if ctx
+            .predefined_intrinsics
+            .shadowed(function, fn_name, comp.target_def_id())
+        {
+            return None;
+        }
+        return rumoca_eval_ast::real_domain::fold_unary(function, arg);
     }
     if args.len() == 2
         && let Some(function) = rumoca_core::BuiltinFunction::from_name(fn_name)
@@ -556,7 +561,6 @@ pub(crate) fn eval_const_real_function_with_scope(
         }
         "abs" if args.len() == 1 => eval(&args[0]).map(f64::abs),
         "sign" if args.len() == 1 => eval(&args[0]).map(rumoca_core::modelica_sign),
-        "sqrt" if args.len() == 1 => eval(&args[0]).map(f64::sqrt),
         _ => None,
     }
 }

@@ -134,34 +134,37 @@ impl TypeChecker {
         None
     }
 
-    pub(crate) fn check_component_subscript_types(
-        &mut self,
+    /// Flatten the consumed axes in source order. An unindexed reference
+    /// (the common case) needs neither lookup nor allocation.
+    pub(crate) fn component_subscript_domains(
+        &self,
         reference: &ast::ComponentReference,
         types: &TypeTable,
-    ) {
+    ) -> Vec<TypeId> {
+        if !reference.parts.iter().any(|segment| segment.subs.is_some()) {
+            return Vec::new();
+        }
         let mut domains = Vec::new();
+        let mut consumed = 0;
         for (part, segment) in reference.parts.iter().enumerate() {
             domains.extend(self.reference_part_index_domains(reference, part, types));
             let Some(subscripts) = &segment.subs else {
                 continue;
             };
-            self.check_subscript_types(subscripts, &domains, types);
-            domains.drain(..subscripts.len().min(domains.len()));
+            consumed += subscripts.len();
+            if consumed > domains.len() {
+                domains.resize(consumed, types.integer());
+            }
         }
+        domains.truncate(consumed);
+        domains
     }
 
-    pub(super) fn check_array_index_types(&mut self, expression: &Expression, types: &TypeTable) {
-        let Expression::ArrayIndex {
-            base, subscripts, ..
-        } = expression
-        else {
-            return;
-        };
-        let domains = self.expression_index_domains(base, types);
-        self.check_subscript_types(subscripts, &domains, types);
-    }
-
-    fn expression_index_domains(&self, expression: &Expression, types: &TypeTable) -> Vec<TypeId> {
+    pub(super) fn expression_index_domains(
+        &self,
+        expression: &Expression,
+        types: &TypeTable,
+    ) -> Vec<TypeId> {
         match expression {
             Expression::ComponentReference(reference) => {
                 self.remaining_reference_index_domains(reference, types)
@@ -240,43 +243,38 @@ impl TypeChecker {
         domains
     }
 
-    fn check_subscript_types(
+    pub(super) fn check_subscript_type(
         &mut self,
-        subscripts: &[ast::Subscript],
-        domains: &[TypeId],
+        expression: &Expression,
+        expected: TypeId,
         types: &TypeTable,
     ) {
-        for (dimension, subscript) in subscripts.iter().enumerate() {
-            let ast::Subscript::Expression(expression) = subscript else {
-                continue;
-            };
-            let Some(actual) = self.infer_expression_type(expression, types) else {
-                continue;
-            };
-            let actual = self.subscript_element_type(actual, types);
-            let expected = domains.get(dimension).copied().unwrap_or(types.integer());
-            if self
-                .infer_expression_shape(expression, types)
-                .is_some_and(|shape| shape.len() > 1)
-            {
-                self.emit_subscript_type_error(
-                    expression,
-                    "array subscript must be a scalar or vector (MLS §10.5.1)".to_owned(),
-                );
-                continue;
-            }
-            if actual == expected || actual.is_unknown() {
-                continue;
-            }
+        let Some(actual) = self.infer_expression_type(expression, types) else {
+            return;
+        };
+        let actual = self.subscript_element_type(actual, types);
+
+        if self
+            .infer_expression_shape(expression, types)
+            .is_some_and(|shape| shape.len() > 1)
+        {
             self.emit_subscript_type_error(
                 expression,
-                format!(
-                    "array subscript must have {} type, found {} (MLS §10.5.1)",
-                    Self::format_type_name(types, expected),
-                    Self::format_type_name(types, actual)
-                ),
+                "array subscript must be a scalar or vector (MLS §10.5.1)".to_owned(),
             );
+            return;
         }
+        if actual == expected || actual.is_unknown() {
+            return;
+        }
+        self.emit_subscript_type_error(
+            expression,
+            format!(
+                "array subscript must have {} type, found {} (MLS §10.5.1)",
+                Self::format_type_name(types, expected),
+                Self::format_type_name(types, actual)
+            ),
+        );
     }
 
     fn subscript_element_type(&self, ty: TypeId, types: &TypeTable) -> TypeId {

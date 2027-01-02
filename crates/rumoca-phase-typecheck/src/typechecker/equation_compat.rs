@@ -277,13 +277,13 @@ impl TypeChecker {
         &mut self,
         comp: &rumoca_ir_ast::ComponentReference,
         type_table: &TypeTable,
-        value_required: bool,
+        active_domains: Option<&[TypeId]>,
     ) {
         if self.is_iterator_reference(comp) {
             return;
         }
         match self.resolve_component_reference_type(comp, type_table) {
-            Ok(_) => self.validate_component_subscripts(comp, value_required),
+            Ok(_) => self.validate_component_subscripts(comp, active_domains, type_table.integer()),
             Err(ComponentReferenceTypeError::MissingMember(missing)) => {
                 self.emit_unknown_component_member(missing, type_table);
             }
@@ -307,7 +307,8 @@ impl TypeChecker {
     fn validate_component_subscripts(
         &mut self,
         comp: &rumoca_ir_ast::ComponentReference,
-        value_required: bool,
+        mut active_domains: Option<&[TypeId]>,
+        integer: TypeId,
     ) {
         // Absence from the concrete instance-shape index is unknown, not a
         // scalar declaration. A known scalar is represented explicitly as
@@ -357,6 +358,11 @@ impl TypeChecker {
             let Some(subscripts) = part.subs.as_ref() else {
                 continue;
             };
+            let group = active_domains.map(|domains| {
+                let (group, rest) = domains.split_at(subscripts.len());
+                active_domains = Some(rest);
+                group
+            });
             let Some(known_shape) = effective_shape.as_mut() else {
                 continue;
             };
@@ -365,7 +371,8 @@ impl TypeChecker {
                 known_shape,
                 subscripts,
                 &part.ident.location,
-                value_required,
+                group,
+                integer,
             );
         }
     }
@@ -376,7 +383,8 @@ impl TypeChecker {
         effective_shape: &mut Vec<usize>,
         subscripts: &[rumoca_ir_ast::Subscript],
         location: &rumoca_core::Location,
-        value_required: bool,
+        active_domains: Option<&[TypeId]>,
+        integer: TypeId,
     ) {
         let Some(span) = self.diagnostic_location_span(location, "component subscript validation")
         else {
@@ -395,8 +403,8 @@ impl TypeChecker {
             ));
             return;
         }
-        if value_required {
-            self.check_index_bounds(path, effective_shape, subscripts);
+        if let Some(domains) = active_domains {
+            self.check_index_bounds(path, effective_shape, subscripts, domains, integer);
         }
         effective_shape.drain(..subscripts.len());
     }
@@ -406,8 +414,14 @@ impl TypeChecker {
         path: &ComponentPath,
         shape: &[usize],
         subscripts: &[rumoca_ir_ast::Subscript],
+        domains: &[TypeId],
+        integer: TypeId,
     ) {
-        for (subscript, &dim) in subscripts.iter().zip(shape) {
+        for ((subscript, &dim), &domain) in subscripts.iter().zip(shape).zip(domains) {
+            // Boolean and enumeration end are typed upper bounds, never ordinals.
+            if domain != integer {
+                continue;
+            }
             let rumoca_ir_ast::Subscript::Expression(expr) = subscript else {
                 continue;
             };

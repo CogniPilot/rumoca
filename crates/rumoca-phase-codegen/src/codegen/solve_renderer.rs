@@ -2,6 +2,8 @@
 //! template strings (split from `codegen/mod.rs` to stay under the
 //! SPEC_0021 file-size limit).
 
+mod fixed_calls;
+
 use std::sync::LazyLock;
 
 use minijinja::{Environment, Value};

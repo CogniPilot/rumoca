@@ -1,5 +1,6 @@
 mod feature_analysis;
 mod file_each;
+mod projection_roles;
 #[cfg(test)]
 mod tests;
 
@@ -242,6 +243,8 @@ pub struct TargetCapabilities {
     /// authoritative body instead of blindly iterating placeholder scalar rows.
     pub structured_equation_families: Option<bool>,
     pub scalar_fallback: Option<bool>,
+    /// Prints straight-line scalar typed owners when inlining would lose a checked fault.
+    pub fixed_scalar_calls: Option<bool>,
     pub external_functions: Option<bool>,
     pub external_tables: Option<bool>,
     pub random: Option<bool>,
@@ -314,7 +317,7 @@ pub struct TargetFile {
     /// This file presents the structured Algorithm Code reference, independent
     /// of the policy selected for the emitted executable.
     #[serde(default)]
-    pub structured_reference: bool,
+    pub structured_reference: Option<bool>,
     pub path: String,
     pub template: String,
     /// Shared render-environment name this artifact template is additionally
@@ -882,8 +885,9 @@ impl TargetManifest {
 }
 
 pub fn parse_target_manifest(source: &str) -> Result<TargetManifest> {
-    let manifest: TargetManifest = toml::from_str(source).context("Parse target.toml")?;
+    let mut manifest: TargetManifest = toml::from_str(source).context("Parse target.toml")?;
     validate_target_manifest(&manifest)?;
+    projection_roles::resolve(&mut manifest)?;
     Ok(manifest)
 }
 
@@ -1401,7 +1405,7 @@ fn validate_target_manifest(manifest: &TargetManifest) -> Result<()> {
     }
     validate_fmi_options(manifest)?;
     for file in &manifest.files {
-        if file.structured_reference
+        if file.structured_reference.is_some()
             && (manifest.ir != TargetTemplateIr::AlgorithmBlock || manifest.package.is_none())
         {
             bail!(

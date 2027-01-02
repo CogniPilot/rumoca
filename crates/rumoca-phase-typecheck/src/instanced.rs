@@ -614,7 +614,10 @@ impl TypeChecker {
         }
         if let Some(endpoints) = overlay.connection_selections.get(&class_data.instance_id) {
             for endpoint in endpoints {
-                self.check_component_subscript_types(endpoint, type_table);
+                let domains = self.component_subscript_domains(endpoint, type_table);
+                crate::typechecker::traversal_adapter::walk_endpoint_subscripts(
+                    self, endpoint, &domains, type_table,
+                );
             }
         }
         self.check_instanced_class_body(class_data, type_table);

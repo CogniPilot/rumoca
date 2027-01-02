@@ -500,6 +500,24 @@ fn verify_ci_promotion_receipt(
             "CI coverage receipt digest mismatch for {key}"
         );
     }
+    verify_measurement(root, candidates, commit, current)
+}
+
+/// Release and promotion have different event policies but share the same measurement.
+pub(crate) fn verify_profile(root: &Path, directory: &Path, commit: &str) -> Result<()> {
+    let candidates = directory.join("trim-candidates.json");
+    let current =
+        load_workspace_line_coverage(&candidates).context("missing workspace line coverage")?;
+    verify_measurement(root, &candidates, commit, current)
+}
+
+fn verify_measurement(
+    root: &Path,
+    candidates: &Path,
+    commit: &str,
+    current: WorkspaceLineCoverage,
+) -> Result<()> {
+    let directory = candidates.parent().context("coverage directory missing")?;
     let inventory =
         source_inventory::read_inventory(root, &directory.join("coverage-instrumentation.json"))?;
     ensure!(

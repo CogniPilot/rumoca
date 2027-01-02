@@ -756,3 +756,107 @@ fn ordinary_indices_are_checked_before_flatten_with_their_own_axis() {
         assert_eq!(simulate_scalar(&source(legal), "y"), expected, "{legal}");
     }
 }
+
+#[test]
+fn bounds_require_an_actual_iteration_but_types_do_not() {
+    let model = |body: &str| {
+        format!(
+            "model M constant Real a[2]={{10,20}}; final parameter Integer n=0; output Real y{body} end M;"
+        )
+    };
+    for range in ["1:0", "0:-1:1", "1:n", "1:1, j in 1:0"] {
+        let body = format!("; algorithm y:=7; for i in {range} loop y:=a[end+1]; end for;");
+        assert_eq!(simulate_scalar(&model(&body), "y"), 7.0, "{range}");
+    }
+    for (body, value) in [
+        ("=sum({a[end+1] for i in 1:0});", 0.0),
+        (
+            "=7; Real r[0]; equation for i in 1:0 loop r[i]=a[end+1]; end for;",
+            7.0,
+        ),
+        ("=sum({a[end] for i in 1:1});", 20.0),
+    ] {
+        assert_eq!(simulate_scalar(&model(body), "y"), value);
+    }
+    for body in [
+        "=sum({a[end+1] for i in 1:1});",
+        "=sum({a[true] for i in 1:0});",
+        "=sum({a[1,1] for i in 1:0});",
+        "=7; Real r[1]; equation for i in 1:1 loop r[i]=a[end+1]; end for;",
+        "; algorithm y:=7; for i in 1:0 loop y:=a[end+1]; end for; y:=a[end+1];",
+    ] {
+        require_frontend_diagnostic(&model(body), "ET009");
+    }
+}
+
+#[test]
+fn end_uses_the_nearest_declared_index_domain() {
+    let model = |index: &str| {
+        format!(
+            "model M type E=enumeration(low,high); constant Real a[E]={{10,20}}; constant Integer b[2]={{1,2}}; output Real y={index}; end M;"
+        )
+    };
+    for illegal in [
+        "a[end-1]",
+        "a[end+0]",
+        "a[end*1]",
+        "a[E.high+0]",
+        "(a)[end-1]",
+        "if false then a[end+0] else 1",
+    ] {
+        require_frontend_diagnostic(&model(illegal), "ET002");
+    }
+    for (index, expected) in [("a[end]", 20.0), ("a[E.low]", 10.0), ("b[end-1]", 1.0)] {
+        assert_eq!(simulate_scalar(&model(index), "y"), expected, "{index}");
+    }
+}
+
+#[test]
+fn closed_builtin_domains_respect_selection_and_declaration_identity() {
+    let der =
+        |expr: &str| format!("model M Real x(start=0, fixed=true); equation der(x)={expr}; end M;");
+    for bad in [
+        "sqrt(-1.0)",
+        "sqrt(1.0-2.0)",
+        "log(0.0)",
+        "log10(-1)",
+        "asin(-1.1)",
+        "acos(1.1)",
+    ] {
+        require_frontend_diagnostic(&der(bad), "ET012");
+        require_frontend_diagnostic(&der(&format!("if true then {bad} else 2.0")), "ET012");
+        assert_eq!(
+            simulate_scalar(
+                &format!("model M output Real y=if false then {bad} else 2.0; end M;"),
+                "y"
+            ),
+            2.0
+        );
+    }
+    require_frontend_diagnostic(
+        "model M constant Real k=sqrt(-1.0); output Real y=k; end M;",
+        "ET012",
+    );
+    require_frontend_diagnostic(&der("if false then sqrt(true) else 2.0"), "ET002");
+    for valid in [
+        "sqrt(0.0)",
+        "sqrt(4.0)",
+        "acos(1.0)",
+        "asin(-1.0)",
+        "log(1.0)",
+        "log10(1.0)",
+        "if noEvent(x>=0) then sqrt(x) else 0.0",
+    ] {
+        Compiler::new()
+            .model("M")
+            .compile_str(&der(valid), "M.mo")
+            .unwrap();
+    }
+    assert_eq!(
+        simulate_scalar(
+            "model M package P function sqrt input Real x; output Real y; algorithm y:=-x; end sqrt; end P; output Real y=P.sqrt(-1.0); end M;",
+            "y"
+        ),
+        1.0
+    );
+}

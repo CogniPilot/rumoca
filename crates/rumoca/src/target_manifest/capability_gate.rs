@@ -272,6 +272,18 @@ fn validate_standard_solve_export(
     let artifacts = solve
         .executable_artifacts()
         .context("Prepare Solve artifacts")?;
+    if capabilities.fixed_scalar_calls == Some(true) && capabilities.scalar_fallback == Some(true) {
+        return rumoca_phase_codegen::SolveTemplateRenderer::new_owned_with_fixed_scalar_calls(
+            solve.problem,
+            artifacts,
+            solve.pure_calls,
+            manifest
+                .reads(TargetStage::Dae)
+                .then_some(result.dae.as_ref()),
+        )
+        .map(Some)
+        .map_err(|error| crate::CompilerError::TemplateError(error).into());
+    }
     let renderer = crate::compiler::solve_renderer_from_lowered_package(
         solve.problem,
         artifacts,

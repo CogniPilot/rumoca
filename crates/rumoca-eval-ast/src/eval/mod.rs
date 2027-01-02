@@ -1090,9 +1090,14 @@ fn eval_real_func_with_scope(
     ctx: &TypeCheckEvalContext,
     scope: &str,
 ) -> Option<f64> {
+    if let [arg] = args
+        && let Some(function) = rumoca_core::BuiltinFunction::from_name(func_name)
+        && crate::real_domain::RealDomain::of(function).is_some()
+    {
+        return crate::real_domain::fold_unary(function, eval_real_with_scope(arg, ctx, scope)?);
+    }
     match func_name {
         "abs" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.abs()),
-        "sqrt" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.sqrt()),
         "floor" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.floor()),
         "ceil" if args.len() == 1 => eval_real_with_scope(&args[0], ctx, scope).map(|v| v.ceil()),
         "max" if args.len() == 2 => {

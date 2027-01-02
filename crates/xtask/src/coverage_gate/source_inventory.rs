@@ -273,7 +273,10 @@ pub(super) fn verify_qualified_profile(
             && !scope.host.is_empty()
             && !scope.cfg.is_empty()
             && scope.full_sha256.len() == 64
-            && scope.full_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            && scope
+                .full_sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             && scope.full_sha256.bytes().any(|b| b != b'0'),
         "coverage profile evidence incomplete"
     );

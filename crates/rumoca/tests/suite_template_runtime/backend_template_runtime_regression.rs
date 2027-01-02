@@ -22,6 +22,7 @@ mod rust_fixed_ode_event_semantics;
 mod rust_fixed_ode_events;
 mod rust_fixed_ode_model_macro;
 mod rust_fixed_ode_typed_records;
+mod rust_ode_linear_solve;
 mod selected_regions;
 mod symbolic_metadata_names;
 

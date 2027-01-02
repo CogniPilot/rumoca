@@ -3677,8 +3677,11 @@ dependencies = [
  "rumoca-phase-typecheck",
  "serde",
  "serde_json",
+ "sha1",
+ "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "walkdir",
 ]
 
 [[package]]
@@ -4118,6 +4121,7 @@ dependencies = [
  "rumoca-exec-wasm",
  "rumoca-ir-solve",
  "rumoca-mat",
+ "rumoca-phase-solve",
  "rustc-hash 2.1.5",
  "serde",
  "serde_json",

@@ -10,6 +10,13 @@ impl TypeChecker {
         expr: &Expression,
         type_table: &TypeTable,
     ) -> Option<TypeId> {
+        if let Expression::Terminal {
+            terminal_type: rumoca_ir_ast::TerminalType::End,
+            ..
+        } = expr
+        {
+            return self.current_index_domain;
+        }
         if let Expression::ComponentReference(comp) = expr
             && let Some(element_type) = self.iterator_reference_type(comp)
         {

@@ -326,3 +326,38 @@ end FlipNaN;
         .expect_err("a non-finite root stops the run");
     assert_eq!(error, "Model");
 }
+
+#[test]
+fn rust_fixed_ode_checked_integer_keeps_derivatives_private_on_fault() {
+    let source = r#"model TypedScalar
+  input Integer k;
+  Real x(start = 1, fixed = true);
+  Real y(start = 2, fixed = true);
+equation
+  der(x) = 3;
+  der(y) = k + 1;
+end TypedScalar;
+"#;
+    let result = compiled("TypedScalar", source);
+    super::run_fixed_rust_ode_harness(
+        &result,
+        "TypedScalar",
+        r#"
+        let mut p = generated::DEFAULT_P;
+        let slot = generated::slot(generated::P_SLOTS, "k").unwrap();
+        for k in [3.0, 0.5, f64::NAN, 9223372036854775808.0, 9007199254740992.0, -3.0] {
+            p[slot] = k;
+            let mut out = [11.0, 22.0];
+            let result = generated::derivative_rhs_into(0.0, &[1.0, 2.0], &p, &mut out);
+            if k.abs() == 3.0 {
+                assert_eq!(result, Ok(()));
+                assert_eq!(out, [3.0, k + 1.0]);
+            } else {
+                assert_eq!(result, Err(generated::SolveError));
+                assert_eq!(out, [11.0, 22.0]);
+            }
+        }
+        "#,
+        "checked scalar integer and exact result conversion",
+    );
+}

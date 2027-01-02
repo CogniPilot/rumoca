@@ -14,6 +14,7 @@ mod expression_types;
 mod modifier_spans;
 mod operator_checks;
 mod parameter_branches;
+mod real_domain;
 mod subscript_types;
 mod type_resolution;
 mod variability;
@@ -63,7 +64,7 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         context: rumoca_ir_ast::ComponentReferenceContext,
         value_required: bool,
         type_table: &TypeTable,
-    ) {
+    ) -> Vec<TypeId> {
         if !matches!(
             context,
             rumoca_ir_ast::ComponentReferenceContext::Expression
@@ -72,16 +73,29 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
                 | rumoca_ir_ast::ComponentReferenceContext::AssignmentTarget
                 | rumoca_ir_ast::ComponentReferenceContext::ReinitTarget
         ) {
-            return;
+            return Vec::new();
         }
-        self.validate_component_reference(comp, type_table, value_required);
-        self.check_component_subscript_types(comp, type_table);
+        let domains = self.component_subscript_domains(comp, type_table);
+        self.validate_component_reference(comp, type_table, value_required.then_some(&domains));
         if matches!(
             context,
             rumoca_ir_ast::ComponentReferenceContext::Expression
         ) {
             self.queue_constant_binding(comp);
         }
+        domains
+    }
+
+    fn array_index_domains(&self, base: &Expression, types: &TypeTable) -> Vec<TypeId> {
+        self.expression_index_domains(base, types)
+    }
+
+    fn replace_index_domain(&mut self, domain: Option<TypeId>) -> Option<TypeId> {
+        std::mem::replace(&mut self.current_index_domain, domain)
+    }
+
+    fn on_subscript(&mut self, expr: &Expression, domain: TypeId, types: &TypeTable) {
+        self.check_subscript_type(expr, domain, types);
     }
 
     fn on_field_access(&mut self, base: &Expression, field: &str, type_table: &TypeTable) {
@@ -105,7 +119,6 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
 
     fn on_expression(&mut self, expression: &Expression, type_table: &TypeTable) {
         self.check_expression_operator_types(expression, type_table);
-        self.check_array_index_types(expression, type_table);
     }
 
     fn push_iterator(&mut self, index: &rumoca_ir_ast::ForIndex, types: &TypeTable) {
@@ -124,10 +137,15 @@ impl TypeCheckTraversalCallbacks for TypeChecker {
         comp: &rumoca_ir_ast::ComponentReference,
         args: &[Expression],
         type_table: &TypeTable,
+        value_required: bool,
     ) {
         self.queue_function_bindings(comp);
-        self.check_builtin_function_call(comp, args, type_table);
+        self.check_builtin_function_call(comp, args, type_table, value_required);
         self.check_user_function_call_argument_types(comp, args, type_table);
+    }
+
+    fn iteration_nonempty(&self, range: &Expression, types: &TypeTable) -> Option<bool> {
+        self.iteration_has_element(range, types)
     }
 
     fn translation_condition(&self, condition: &Expression) -> Option<bool> {

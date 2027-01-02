@@ -1,5 +1,6 @@
 use std::ops::ControlFlow;
 
+use rumoca_core::TypeId;
 use rumoca_ir_ast as ast;
 use rumoca_ir_ast::Visitor;
 
@@ -14,15 +15,26 @@ type TypeTable = ast::TypeTable;
 /// AST recursion is delegated to `rumoca-ir-ast`; this adapter only injects
 /// typecheck-specific semantic callbacks at the points the type checker needs.
 pub(crate) trait TypeCheckTraversalCallbacks {
-    /// Called when a component reference appears in an equation/statement/expression.
+    /// Return the declared domain of each subscript in source order.
     fn on_component_reference(
         &mut self,
         _comp: &ComponentReference,
         _context: ast::ComponentReferenceContext,
         _value_required: bool,
         _type_table: &TypeTable,
-    ) {
+    ) -> Vec<TypeId> {
+        Vec::new()
     }
+
+    fn array_index_domains(&self, _base: &Expression, _types: &TypeTable) -> Vec<TypeId> {
+        Vec::new()
+    }
+
+    fn replace_index_domain(&mut self, _domain: Option<TypeId>) -> Option<TypeId> {
+        None
+    }
+
+    fn on_subscript(&mut self, _expr: &Expression, _domain: TypeId, _types: &TypeTable) {}
 
     /// Called after the base of a field access has been traversed.
     fn on_field_access(&mut self, _base: &Expression, _field: &str, _type_table: &TypeTable) {}
@@ -54,6 +66,7 @@ pub(crate) trait TypeCheckTraversalCallbacks {
         _comp: &ComponentReference,
         _args: &[Expression],
         _type_table: &TypeTable,
+        _value_required: bool,
     ) {
     }
 
@@ -63,6 +76,11 @@ pub(crate) trait TypeCheckTraversalCallbacks {
     /// Optional source-target variability checker for model when-equations.
     /// Function-call discovery supplies no equation-target checker.
     const WHEN_ASSIGNMENT: Option<fn(&mut Self, &Expression)> = None;
+
+    /// Only a proven nonempty iteration makes a value in the body required.
+    fn iteration_nonempty(&self, _range: &Expression, _types: &TypeTable) -> Option<bool> {
+        None
+    }
 
     fn translation_condition(&self, _condition: &Expression) -> Option<bool> {
         None
@@ -101,6 +119,30 @@ impl<C: TypeCheckTraversalCallbacks> TypeCheckTraversal<'_, C> {
         }
     }
 
+    /// Bind end while checking the entire index expression. A nested read
+    /// installs its own axis and restores this binding before the next operand.
+    fn visit_indices<'b>(
+        &mut self,
+        subscripts: impl Iterator<Item = &'b ast::Subscript>,
+        domains: &[TypeId],
+    ) -> ControlFlow<()> {
+        for (axis, subscript) in subscripts.enumerate() {
+            let ast::Subscript::Expression(expr) = subscript else {
+                continue;
+            };
+            let domain = domains
+                .get(axis)
+                .copied()
+                .unwrap_or(self.type_table.integer());
+            let outer = self.callbacks.replace_index_domain(Some(domain));
+            let result = self.visit_expression(expr);
+            self.callbacks.on_subscript(expr, domain, self.type_table);
+            self.callbacks.replace_index_domain(outer);
+            result?;
+        }
+        ControlFlow::Continue(())
+    }
+
     /// MLS §3.3: every branch is typed, but its indices are only evaluated
     /// if selected. A dynamic condition cannot prove either value is needed.
     fn visit_conditional<'b, T>(
@@ -125,20 +167,47 @@ impl<C: TypeCheckTraversalCallbacks> TypeCheckTraversal<'_, C> {
         result
     }
 
-    fn visit_array_comprehension(
+    /// MLS §§8.3.5 and 11.2.7: checking an event condition does not
+    /// establish that a triggering edge occurs. Type every body, but do
+    /// not require its values while visiting the event declaration.
+    fn visit_event_body<T>(
         &mut self,
-        expr: &Expression,
-        indices: &[rumoca_ir_ast::ForIndex],
-        filter: Option<&Expression>,
+        condition: &Expression,
+        body: &[T],
+        visit: fn(&mut Self, &T) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
+        self.visit_expression(condition)?;
+        let outer = std::mem::replace(&mut self.value_required, false);
+        let result = self.visit_each(body, visit);
+        self.value_required = outer;
+        result
+    }
+
+    /// MLS §§8.3.2.1, 10.4.1.1, 11.2.2. Each range is evaluated before
+    /// its binder enters scope, and only if every enclosing iteration runs.
+    /// A body with no proven iteration still needs ordinary type checks.
+    fn visit_iterations<'b>(
+        &mut self,
+        indices: impl Iterator<Item = &'b ast::ForIndex>,
+        body: impl FnOnce(&mut Self) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let outer = self.value_required;
         let mut pushed = 0;
-        for index in indices.iter().rev() {
-            self.visit_expression(&index.range)?;
-            self.callbacks.push_iterator(index, self.type_table);
-            pushed += 1;
-        }
-        let result = self.visit_array_comprehension_body(expr, filter);
+        let result = (|| {
+            for index in indices {
+                self.visit_expression(&index.range)?;
+                self.value_required = self.value_required
+                    && self
+                        .callbacks
+                        .iteration_nonempty(&index.range, self.type_table)
+                        == Some(true);
+                self.callbacks.push_iterator(index, self.type_table);
+                pushed += 1;
+            }
+            body(self)
+        })();
         self.callbacks.pop_iterators(pushed);
+        self.value_required = outer;
         result
     }
 
@@ -167,11 +236,12 @@ impl<C: TypeCheckTraversalCallbacks> TypeCheckTraversal<'_, C> {
         expr: &Expression,
         filter: Option<&Expression>,
     ) -> ControlFlow<()> {
-        self.visit_expression(expr)?;
-        match filter {
-            Some(filter) => self.visit_expression(filter),
-            None => ControlFlow::Continue(()),
+        if let Some(filter) = filter {
+            self.visit_expression(filter)?;
+            self.value_required =
+                self.value_required && self.callbacks.translation_condition(filter) == Some(true);
         }
+        self.visit_expression(expr)
     }
 }
 
@@ -181,9 +251,18 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
         comp: &ComponentReference,
         context: ast::ComponentReferenceContext,
     ) -> ControlFlow<()> {
-        self.callbacks
-            .on_component_reference(comp, context, self.value_required, self.type_table);
-        self.visit_component_reference(comp)
+        let domains = self.callbacks.on_component_reference(
+            comp,
+            context,
+            self.value_required,
+            self.type_table,
+        );
+        self.visit_indices(
+            comp.parts
+                .iter()
+                .flat_map(|part| part.subs.iter().flatten()),
+            &domains,
+        )
     }
 
     fn visit_equation(&mut self, equation: &ast::Equation) -> ControlFlow<()> {
@@ -218,6 +297,43 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
         ast::visitor::walk_equation_default(self, equation)
     }
 
+    fn visit_when_equation(&mut self, blocks: &[ast::EquationBlock]) -> ControlFlow<()> {
+        for block in blocks {
+            self.visit_event_body(&block.cond, &block.eqs, Self::visit_equation)?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn visit_when_statement(&mut self, blocks: &[ast::StatementBlock]) -> ControlFlow<()> {
+        for block in blocks {
+            self.visit_event_body(&block.cond, &block.stmts, Self::visit_statement)?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    // Statically selected equations were handled in visit_equation. For
+    // runtime selection, keep both bodies and type them without forcing reads.
+    fn visit_if_equation(
+        &mut self,
+        blocks: &[ast::EquationBlock],
+        otherwise: Option<&[Equation]>,
+    ) -> ControlFlow<()> {
+        self.visit_conditional(
+            blocks
+                .iter()
+                .map(|block| (&block.cond, block.eqs.as_slice())),
+            otherwise.unwrap_or_default(),
+            |visitor, body| visitor.visit_each(body, Self::visit_equation),
+        )
+    }
+
+    fn visit_statement(&mut self, statement: &Statement) -> ControlFlow<()> {
+        if let Statement::While(block) = statement {
+            return self.visit_if_statement(std::slice::from_ref(block), None);
+        }
+        ast::visitor::walk_statement_default(self, statement)
+    }
+
     fn visit_simple_equation(&mut self, lhs: &Expression, rhs: &Expression) -> ControlFlow<()> {
         self.visit_expression(lhs)?;
         self.visit_expression(rhs)?;
@@ -246,15 +362,9 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
         indices: &[ast::ForIndex],
         equations: &[Equation],
     ) -> ControlFlow<()> {
-        let mut pushed = 0;
-        for index in indices {
-            self.visit_expression(&index.range)?;
-            self.callbacks.push_iterator(index, self.type_table);
-            pushed += 1;
-        }
-        let result = self.visit_each(equations, Self::visit_equation);
-        self.callbacks.pop_iterators(pushed);
-        result
+        self.visit_iterations(indices.iter(), |visitor| {
+            visitor.visit_each(equations, Self::visit_equation)
+        })
     }
 
     fn visit_if_statement(
@@ -276,15 +386,9 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
         indices: &[ast::ForIndex],
         statements: &[Statement],
     ) -> ControlFlow<()> {
-        let mut pushed = 0;
-        for index in indices {
-            self.visit_expression(&index.range)?;
-            self.callbacks.push_iterator(index, self.type_table);
-            pushed += 1;
-        }
-        let result = self.visit_each(statements, Self::visit_statement);
-        self.callbacks.pop_iterators(pushed);
-        result
+        self.visit_iterations(indices.iter(), |visitor| {
+            visitor.visit_each(statements, Self::visit_statement)
+        })
     }
 
     fn visit_expr_function_call_ctx(
@@ -302,14 +406,28 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
                 | ast::FunctionCallContext::Statement
         ) {
             self.visit_each(args, Self::visit_expression)?;
-            self.callbacks
-                .on_expression_function_call(comp, args, self.type_table);
+            self.callbacks.on_expression_function_call(
+                comp,
+                args,
+                self.type_table,
+                self.value_required,
+            );
             return ControlFlow::Continue(());
         }
         ast::visitor::walk_expr_function_call_ctx_default(self, comp, args, ctx)
     }
 
     fn visit_expression(&mut self, expression: &Expression) -> ControlFlow<()> {
+        if let Expression::ArrayIndex {
+            base, subscripts, ..
+        } = expression
+        {
+            self.visit_expression(base)?;
+            let domains = self.callbacks.array_index_domains(base, self.type_table);
+            self.visit_indices(subscripts.iter(), &domains)?;
+            self.callbacks.on_expression(expression, self.type_table);
+            return ControlFlow::Continue(());
+        }
         if let Expression::If {
             branches,
             else_branch,
@@ -337,7 +455,9 @@ impl<C: TypeCheckTraversalCallbacks> Visitor for TypeCheckTraversal<'_, C> {
             ..
         } = expression
         {
-            self.visit_array_comprehension(expr, indices, filter.as_deref())?;
+            self.visit_iterations(indices.iter().rev(), |visitor| {
+                visitor.visit_array_comprehension_body(expr, filter.as_deref())
+            })?;
             self.callbacks.on_expression(expression, self.type_table);
             return ControlFlow::Continue(());
         }
@@ -390,4 +510,21 @@ pub(crate) fn walk_expression<C: TypeCheckTraversalCallbacks>(
 ) {
     let mut visitor = TypeCheckTraversal::new(callbacks, type_table);
     let _ = visitor.visit_expression(expression);
+}
+
+/// Connection selections carry the original subscripts outside the body.
+pub(crate) fn walk_endpoint_subscripts<C: TypeCheckTraversalCallbacks>(
+    callbacks: &mut C,
+    endpoint: &ComponentReference,
+    domains: &[TypeId],
+    types: &TypeTable,
+) {
+    let mut visitor = TypeCheckTraversal::new(callbacks, types);
+    let _ = visitor.visit_indices(
+        endpoint
+            .parts
+            .iter()
+            .flat_map(|part| part.subs.iter().flatten()),
+        domains,
+    );
 }

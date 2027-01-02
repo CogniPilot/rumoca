@@ -19,6 +19,55 @@ use rumoca_ir_ast::Visitor;
 use std::ops::ControlFlow;
 
 impl TypeChecker {
+    /// Test the first element against the inclusive bound, without computing
+    /// a cardinality, allocating the range, or assuming an iterator value.
+    pub(super) fn iteration_has_element(
+        &self,
+        range: &Expression,
+        types: &TypeTable,
+    ) -> Option<bool> {
+        match range {
+            Expression::Parenthesized { inner, .. } => self.iteration_has_element(inner, types),
+            Expression::Array { elements, .. } => Some(!elements.is_empty()),
+            Expression::Range {
+                start, step, end, ..
+            } => {
+                let bound = |expr: &Expression| self.iteration_bound(expr);
+                let step = step.as_deref().map_or(Some(1), bound)?;
+                match step.cmp(&0) {
+                    std::cmp::Ordering::Less => Some(bound(start)? >= bound(end)?),
+                    std::cmp::Ordering::Greater => Some(bound(start)? <= bound(end)?),
+                    std::cmp::Ordering::Equal => None,
+                }
+            }
+            Expression::ComponentReference(_) => self
+                .infer_expression_shape(range, types)?
+                .first()
+                .map(|&extent| extent != 0),
+            _ => None,
+        }
+    }
+
+    fn iteration_bound(&self, expr: &Expression) -> Option<i64> {
+        rumoca_eval_ast::ast_scalar::eval_integer_index(expr, &|| None, &|leaf| {
+            self.iteration_reference_value(leaf)
+        })
+    }
+
+    fn iteration_reference_value(&self, leaf: &Expression) -> Option<i64> {
+        let Expression::ComponentReference(reference) = leaf else {
+            return None;
+        };
+        if self.is_iterator_reference(reference)
+            || self.is_simulation_time_reference(reference)
+            || reference.parts.iter().any(|part| part.subs.is_some())
+        {
+            return None;
+        }
+        let scope = self.current_instance_scope.as_ref()?;
+        rumoca_eval_ast::eval::eval_integer_with_scope(leaf, &self.eval_ctx, scope.as_str())
+    }
+
     /// Index of the branch a parameter if-equation selects (MLS §8.3.4).
     ///
     /// Returns `Some(index)` into `cond_blocks`, `Some(cond_blocks.len())`

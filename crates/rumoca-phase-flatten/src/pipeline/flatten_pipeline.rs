@@ -1026,6 +1026,22 @@ pub(crate) struct FinalizeFlatModelInput<'a, 'tree> {
     pub(crate) component_override_map: &'a ComponentOverrideMap,
 }
 
+fn prune_unused_specializations_before_substitution(flat: &mut flat::Model, ctx: &Context) {
+    // Specialization can leave the original slot body beside its selected
+    // instances. A read in that unused body has no receiver and can falsely
+    // report EF034. Where a declaration has differing package values, follow
+    // the canonical call graph before substitution diagnoses any such read.
+    // Later rewriting can change reachability again, so keep the final prune.
+    if !flat.functions.is_empty()
+        && ctx
+            .constant_values_by_declaration
+            .values()
+            .any(Option::is_none)
+    {
+        functions::prune_unreachable_functions(flat);
+    }
+}
+
 pub(crate) fn finalize_flat_model(
     input: FinalizeFlatModelInput<'_, '_>,
 ) -> Result<(), FlattenError> {
@@ -1070,19 +1086,7 @@ pub(crate) fn finalize_flat_model(
     collapse_index_refs_to_known_varrefs(flat)?;
     inject_referenced_qualified_class_constants(tree, class_index, model_name, flat, overlay, ctx)?;
     ctx.seed_expanded_component_keys(flat);
-    // Specialization can leave the original slot body beside its selected
-    // instances. A read in that unused body has no receiver and can falsely
-    // report EF034. Where a declaration has differing package values, follow
-    // the canonical call graph before substitution diagnoses any such read.
-    // Later rewriting can change reachability again, so keep the final prune.
-    if !flat.functions.is_empty()
-        && ctx
-            .constant_values_by_declaration
-            .values()
-            .any(Option::is_none)
-    {
-        functions::prune_unreachable_functions(flat);
-    }
+    prune_unused_specializations_before_substitution(flat, ctx);
     substitute_known_constants_in_flat(flat, ctx)?;
     ctx.build_parameter_lookup(flat, tree);
     if ctx.recompute_symbolic_component_dimensions(flat, overlay, tree)? {

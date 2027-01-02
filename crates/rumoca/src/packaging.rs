@@ -328,7 +328,7 @@ pub(crate) fn render_web_with_session(
             checksums.insert(need.as_key.clone(), digest.clone());
         }
         let context = ArtifactRenderContext {
-            structured_reference: file.structured_reference,
+            structured_reference: file.structured_reference.unwrap_or(false),
             session,
             checksums: &checksums,
         };

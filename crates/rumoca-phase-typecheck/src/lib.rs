@@ -266,6 +266,8 @@ pub struct TypeChecker {
     current_instance_scope: Option<ComponentPath>,
     /// The path of every scope the instance tree being checked was written in.
     instance_scope_paths: rumoca_ir_ast::InstanceScopePaths,
+    /// MLS §10.5.2: type of the nearest enclosing subscript's upper bound.
+    current_index_domain: Option<TypeId>,
     /// Lexically active `for` iterators retain their range element types, not
     /// component references, and may shadow a component with the same name.
     current_iterators: Vec<(Option<rumoca_core::IndexBinderProvenance>, String, TypeId)>,
@@ -334,6 +336,7 @@ impl TypeChecker {
             current_instance_scope: None,
             instance_scope_paths: rumoca_ir_ast::InstanceScopePaths::default(),
             current_iterators: Vec::new(),
+            current_index_domain: None,
             current_instance_domain_shape: Vec::new(),
             component_modifier_targets: HashMap::new(),
             component_modifier_member_types: HashMap::new(),

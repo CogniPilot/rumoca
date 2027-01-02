@@ -160,6 +160,12 @@ def verify_coverage(receipt, current, cargo):
     for key, name in (("candidate_sha256", "trim-candidates.json"), ("summary_sha256", "workspace-summary.json"),
                       ("instrumentation_sha256", "coverage-instrumentation.json")):
         require(receipt[key] == sha(folder / name), f"coverage digest: {key}")
+    # Delegate profile admission to the same Rust code used for promotion.
+    # Only the receipt event policy differs between a main baseline and a tag.
+    manifest = Path(__file__).resolve().parents[2] / "crates/xtask/Cargo.toml"
+    subprocess.run(["cargo", "run", "--quiet", "--locked", "--manifest-path", str(manifest),
+                    "--bin", "xtask", "--", "coverage", "verify-profile", str(folder),
+                    current["CI_SOURCE_SHA"]], check=True)
     inventory = json.loads((folder / "coverage-instrumentation.json").read_text())
     scope = inventory["scope"]
     require(scope["source_commit"] == current["CI_SOURCE_SHA"] and scope["full_workspace"] is True
